@@ -4,3 +4,6 @@ virtualenv==21.1.0
 pip==26.0.1
 setuptools==82.0.0
 pyproject-hooks==1.2.0
+
+# p4a resolves dependencies from bare package names before installing them.
+kivymd==1.1.1
