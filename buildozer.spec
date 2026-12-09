@@ -14,6 +14,7 @@ source.dir = .
 
 # (list) Source files to include (let empty to include all the files)
 source.include_exts = py,png,jpg,kv,atlas,json
+source.exclude_dirs = sessions,exports,packaging,tests
 
 # (str) Application versioning
 version = 1.0.0
@@ -54,6 +55,8 @@ android.enable_androidx = True
 
 # (str) python-for-android branch
 p4a.branch = develop
+# Keep the p4a recipes compatible with the local NumPy 1.26.4 recipe.
+p4a.commit = 0635bc1e5f8a8502af1f304d8336df4b97926e08
 
 # (str) Local recipes directory (overrides p4a built-in recipes)
 p4a.local_recipes = %(source.dir)s/p4a_recipes
