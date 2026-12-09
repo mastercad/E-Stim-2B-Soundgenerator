@@ -1,0 +1,6 @@
+# Versions used by the successful p4a build of the NumPy 1.26.4 wheels.
+build==1.4.0
+virtualenv==21.1.0
+pip==26.0.1
+setuptools==82.0.0
+pyproject-hooks==1.2.0

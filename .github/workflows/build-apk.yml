@@ -50,7 +50,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
-          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec', 'packaging/android-build-constraints.txt') }}
           restore-keys: |
             buildozer-${{ runner.os }}-
 
@@ -58,9 +58,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .buildozer
-          key: buildozer-local-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
-          restore-keys: |
-            buildozer-local-${{ runner.os }}-
+          key: buildozer-local-${{ runner.os }}-${{ hashFiles('buildozer.spec', 'packaging/android-build-constraints.txt') }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -74,6 +72,9 @@ jobs:
           pip install setuptools buildozer cython
 
       - name: Build APK with Buildozer
+        env:
+          PIP_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
+          PIP_BUILD_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export APP_ANDROID_SDK_PATH="$RUNNER_TEMP/estim2b-android-sdk"
