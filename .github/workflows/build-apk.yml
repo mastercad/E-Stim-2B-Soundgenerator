@@ -78,9 +78,10 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export APP_ANDROID_SDK_PATH="$RUNNER_TEMP/estim2b-android-sdk"
           export APP_ANDROID_SKIP_UPDATE=True
-          mkdir -p "$APP_ANDROID_SDK_PATH"
-          sdkmanager_path="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          ln -s "$(dirname "$(dirname "$sdkmanager_path")")" "$APP_ANDROID_SDK_PATH/tools"
+          mkdir -p "$APP_ANDROID_SDK_PATH/cmdline-tools"
+          cp -a "$ANDROID_HOME/cmdline-tools/latest/" "$APP_ANDROID_SDK_PATH/cmdline-tools/latest"
+          ln -s cmdline-tools/latest "$APP_ANDROID_SDK_PATH/tools"
+          sdkmanager_path="$APP_ANDROID_SDK_PATH/cmdline-tools/latest/bin/sdkmanager"
           yes 2>/dev/null | "$sdkmanager_path" --sdk_root="$APP_ANDROID_SDK_PATH" --licenses
           "$sdkmanager_path" --sdk_root="$APP_ANDROID_SDK_PATH" \
             'platform-tools' 'platforms;android-33' 'build-tools;36.1.0'
