@@ -36,6 +36,7 @@ class ChannelConfig:
     # Frequency range for dynamic variation
     freq_min: Optional[float] = None
     freq_max: Optional[float] = None
+    end_frequency: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -46,6 +47,7 @@ class ChannelConfig:
             "phase_offset": self.phase_offset,
             "freq_min": self.freq_min,
             "freq_max": self.freq_max,
+            "end_frequency": self.end_frequency,
         }
 
     @classmethod
@@ -58,6 +60,7 @@ class ChannelConfig:
             phase_offset=data.get("phase_offset", 0.0),
             freq_min=data.get("freq_min"),
             freq_max=data.get("freq_max"),
+            end_frequency=data.get("end_frequency"),
         )
 
 
@@ -88,6 +91,13 @@ class PatternSegment:
     # Transition to next segment
     transition: TransitionType = TransitionType.CROSSFADE
     transition_duration: float = 1.0  # Seconds for transition
+    gain_contour: List[float] = field(default_factory=list)
+    pulse_pattern: str = ""
+    channel_sequence: List[str] = field(default_factory=list)
+    channel_floor: float = 0.0
+    smooth_handoffs: Optional[bool] = None
+    allow_pulse_rests: Optional[bool] = None
+    is_pause: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -115,6 +125,13 @@ class PatternSegment:
             },
             "transition": self.transition.value,
             "transition_duration": self.transition_duration,
+            "gain_contour": self.gain_contour,
+            "pulse_pattern": self.pulse_pattern,
+            "channel_sequence": self.channel_sequence,
+            "channel_floor": self.channel_floor,
+            "smooth_handoffs": self.smooth_handoffs,
+            "allow_pulse_rests": self.allow_pulse_rests,
+            "is_pause": self.is_pause,
         }
 
     @classmethod
@@ -148,6 +165,13 @@ class PatternSegment:
             ),
             transition=TransitionType(data.get("transition", "crossfade")),
             transition_duration=data.get("transition_duration", 1.0),
+            gain_contour=data.get("gain_contour", []),
+            pulse_pattern=data.get("pulse_pattern", ""),
+            channel_sequence=data.get("channel_sequence", []),
+            channel_floor=data.get("channel_floor", 0.0),
+            smooth_handoffs=data.get("smooth_handoffs"),
+            allow_pulse_rests=data.get("allow_pulse_rests"),
+            is_pause=data.get("is_pause", False),
         )
 
 
@@ -294,5 +318,20 @@ def create_preset_patterns() -> Dict[str, PatternSegment]:
             mod_type=ModulationType.AM, rate=1.5, depth=0.4
         ),
     )
+
+    presets["alternating_channels"] = PatternSegment(
+        name="A/B-Wechsel",
+        duration=24.0,
+        channel_sequence=["a", "b"] * 4,
+        pulse_pattern="double",
+    )
+    presets["stereo_and_alternating"] = PatternSegment(
+        name="Stereo und A/B-Wechsel",
+        duration=30.0,
+        channel_sequence=["stereo", "a", "b", "stereo", "b", "a"],
+        pulse_pattern="flow",
+    )
+
+    presets["pause"] = PatternSegment(name="Pause", duration=3.0, is_pause=True)
 
     return presets

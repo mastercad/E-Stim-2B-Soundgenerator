@@ -127,23 +127,28 @@ class WaveformDisplay(Widget):
 
         with self.canvas:
             # Center line
-            Color(*self.color_center)
+            Color(*self._line_color(self.color_center))
             cy = self.y + self.height / 2
             Line(points=[self.x, cy, self.x + self.width, cy], width=1)
 
             # Channel A (left)
             if self._np_left is not None and len(self._np_left) > 1:
-                Color(*self.color_left)
+                Color(*self._line_color(self.color_left))
                 pts = self._data_to_points_fast(self._np_left)
                 if pts is not None:
                     Line(points=pts, width=self.line_width)
 
             # Channel B (right)
             if self.show_stereo and self._np_right is not None and len(self._np_right) > 1:
-                Color(*self.color_right)
+                Color(*self._line_color(self.color_right))
                 pts = self._data_to_points_fast(self._np_right)
                 if pts is not None:
                     Line(points=pts, width=self.line_width)
+
+    def _line_color(self, rgba):
+        # Translucent thick Lines use a stencil that interferes with ScrollView clipping.
+        alpha = rgba[3]
+        return (*(base + alpha * (value - base) for base, value in zip(self.color_bg[:3], rgba)), 1.0)
 
     # ── Vectorised point computation ─────────────────────────────────
 
@@ -189,7 +194,7 @@ class WaveformDisplay(Widget):
             return self._grid_group
 
         grp = InstructionGroup()
-        grp.add(Color(*self.color_grid))
+        grp.add(Color(*self._line_color(self.color_grid)))
 
         # Horizontal grid lines (amplitude)
         for frac in (0.25, 0.75):

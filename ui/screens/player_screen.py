@@ -10,10 +10,11 @@ from kivy.metrics import dp
 
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
+from ui.widgets.icon_label import with_icon
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
-from kivymd.uix.button import MDRaisedButton, MDFlatButton, MDIconButton
+from kivymd.uix.button import MDFlatButton, MDIconButton
 from ui.widgets.card_container import CardBox
 from kivymd.uix.slider import MDSlider
 from kivymd.uix.menu import MDDropdownMenu
@@ -31,15 +32,17 @@ from ui.widgets.waveform_display import WaveformDisplay
 class PlayerScreen(MDScreen):
     """Session player with real-time modification controls."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, stream_factory=None, **kwargs):
         super().__init__(**kwargs)
         self.name = "player"
-        self._engine = AudioEngine()
+        self._engine = AudioEngine(stream_factory=stream_factory)
         self._session = None
+        self._wav_info = None
         self._update_event = None
         self._built = False
         self._waveform_tick = 0  # Counter to throttle waveform display updates
-        self._preview_gen = None  # Cached preview waveform generator
+        self._shown_segment = None
+        self._showing_live_params = False
 
         # Set up engine callbacks
         self._engine.set_callbacks(
@@ -144,12 +147,13 @@ class PlayerScreen(MDScreen):
 
         # ─── Transport Controls ──────────────────────────
         transport = MDBoxLayout(
-            size_hint_y=None, height=dp(80),
-            spacing=dp(8),
+            size_hint_y=None, height=dp(64),
+            padding=[dp(12), dp(8)], spacing=dp(12),
+            md_bg_color=[0.12, 0.12, 0.15, 1],
         )
 
         # Progress bar + time
-        progress_box = MDBoxLayout(orientation="vertical", size_hint_x=0.6)
+        progress_box = MDBoxLayout(orientation="vertical", padding=[0, dp(8), 0, 0], spacing=dp(4))
         self._progress_bar = MDProgressBar(
             value=0, max=100,
             size_hint_y=None, height=dp(8),
@@ -170,13 +174,13 @@ class PlayerScreen(MDScreen):
         transport.add_widget(progress_box)
 
         # Play/Pause/Stop buttons
-        btn_box = MDBoxLayout(size_hint_x=0.4, spacing=dp(4))
+        btn_box = MDBoxLayout(size_hint_x=None, width=dp(100), spacing=dp(4))
         self._play_btn = MDIconButton(
             icon="play",
             on_release=self._toggle_play,
             theme_icon_color="Custom",
             icon_color=[0.3, 0.8, 0.3, 1],
-            icon_size=dp(36),
+            icon_size=dp(24),
         )
         btn_box.add_widget(self._play_btn)
         self._stop_btn = MDIconButton(
@@ -184,19 +188,18 @@ class PlayerScreen(MDScreen):
             on_release=self._stop,
             theme_icon_color="Custom",
             icon_color=[0.8, 0.3, 0.3, 1],
-            icon_size=dp(36),
+            icon_size=dp(24),
         )
         btn_box.add_widget(self._stop_btn)
         transport.add_widget(btn_box)
-
-        content.add_widget(transport)
 
         # ─── Master Controls ─────────────────────────────
         master_card = self._build_section("Master")
 
         # Volume
         vol_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        vol_box.add_widget(MDLabel(text="🔊 Lautstärke", size_hint_x=0.3))
+        vol_box.add_widget(with_icon("volume-high", MDLabel(text="Lautstärke", font_style="Body2"),
+                                     size_hint_x=None, width=dp(116)))
         self._vol_slider = MDSlider(min=0, max=100, value=80, size_hint_x=0.5)
         self._vol_label = MDLabel(text="80%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._vol_slider.bind(value=self._on_volume_change)
@@ -206,7 +209,8 @@ class PlayerScreen(MDScreen):
 
         # Balance
         bal_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        bal_box.add_widget(MDLabel(text="⚖ Balance A↔B", size_hint_x=0.3))
+        bal_box.add_widget(with_icon("scale-balance", MDLabel(text="Balance A/B", font_style="Body2"),
+                                     size_hint_x=None, width=dp(116)))
         self._bal_slider = MDSlider(min=0, max=100, value=50, size_hint_x=0.5)
         self._bal_label = MDLabel(text="Mitte", size_hint_x=0.2, halign="right", font_style="Caption")
         self._bal_slider.bind(value=self._on_balance_change)
@@ -217,8 +221,9 @@ class PlayerScreen(MDScreen):
         content.add_widget(master_card)
 
         # ─── Live Channel A Controls ─────────────────────
-        ch_a_card = self._build_section("Kanal A (Links → E-Stim A)")
-        ch_a_card.children[0].text_color = [0.3, 0.6, 1.0, 1]  # Blue header
+        ch_a_card = self._build_section(
+            "Kanal A (linker Audioeingang)", icon="arrow-right", title_color=(.3, .6, 1, 1),
+        )
 
         # Frequency A
         fa_box = MDBoxLayout(size_hint_y=None, height=dp(50))
@@ -243,8 +248,9 @@ class PlayerScreen(MDScreen):
         # Waveform A
         wa_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         wa_box.add_widget(MDLabel(text="Wellenform", size_hint_x=0.3))
-        self._wf_a_btn = MDRaisedButton(
+        self._wf_a_btn = MDFlatButton(
             text="Sine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         wf_items_a = [
             {"text": wf.value.capitalize(), "viewclass": "OneLineListItem",
@@ -260,8 +266,9 @@ class PlayerScreen(MDScreen):
         # Modulation A
         ma_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         ma_box.add_widget(MDLabel(text="Modulation", size_hint_x=0.3))
-        self._mod_a_btn = MDRaisedButton(
+        self._mod_a_btn = MDFlatButton(
             text="Keine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         mod_items_a = [
             {"text": mt.value.upper() if mt.value != "none" else "Keine",
@@ -297,8 +304,9 @@ class PlayerScreen(MDScreen):
         content.add_widget(ch_a_card)
 
         # ─── Live Channel B Controls ─────────────────────
-        ch_b_card = self._build_section("Kanal B (Rechts → E-Stim B)")
-        ch_b_card.children[0].text_color = [1.0, 0.4, 0.4, 1]  # Red header
+        ch_b_card = self._build_section(
+            "Kanal B (rechter Audioeingang)", icon="arrow-right", title_color=(1, .4, .4, 1),
+        )
 
         # Frequency B
         fb_box = MDBoxLayout(size_hint_y=None, height=dp(50))
@@ -323,8 +331,9 @@ class PlayerScreen(MDScreen):
         # Waveform B
         wb_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         wb_box.add_widget(MDLabel(text="Wellenform", size_hint_x=0.3))
-        self._wf_b_btn = MDRaisedButton(
+        self._wf_b_btn = MDFlatButton(
             text="Sine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         wf_items_b = [
             {"text": wf.value.capitalize(), "viewclass": "OneLineListItem",
@@ -340,8 +349,9 @@ class PlayerScreen(MDScreen):
         # Modulation B
         mb_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         mb_box.add_widget(MDLabel(text="Modulation", size_hint_x=0.3))
-        self._mod_b_btn = MDRaisedButton(
+        self._mod_b_btn = MDFlatButton(
             text="Keine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         mod_items_b = [
             {"text": mt.value.upper() if mt.value != "none" else "Keine",
@@ -375,15 +385,21 @@ class PlayerScreen(MDScreen):
         ch_b_card.add_widget(mdb_box)
 
         content.add_widget(ch_b_card)
-
-        # Spacer
-        content.add_widget(MDBoxLayout(size_hint_y=None, height=dp(60)))
+        self._controls_content = content
+        self._generator_controls = (ch_a_card, ch_b_card)
 
         scroll.add_widget(content)
         root.add_widget(scroll)
+        self._audio_status = MDLabel(
+            size_hint_y=None, height=0, opacity=0, halign="center",
+            theme_text_color="Custom", text_color=(1, .62, .55, 1),
+            font_style="Body2",
+        )
+        root.add_widget(self._audio_status)
+        root.add_widget(transport)
         self.add_widget(root)
 
-    def _build_section(self, title: str) -> CardBox:
+    def _build_section(self, title: str, *, icon=None, title_color=(.3, .7, 1, 1)) -> CardBox:
         card = CardBox(
             orientation="vertical",
             padding=dp(12),
@@ -393,14 +409,14 @@ class PlayerScreen(MDScreen):
             radius=[dp(8)],
         )
         card.bind(minimum_height=card.setter('height'))
-        card.add_widget(MDLabel(
-            text=title,
-            font_style="Subtitle2",
-            size_hint_y=None,
-            height=dp(24),
-            theme_text_color="Custom",
-            text_color=[0.3, 0.7, 1.0, 1],
-        ))
+        label = MDLabel(
+            text=title, font_style="Subtitle2",
+            theme_text_color="Custom", text_color=title_color,
+        )
+        header = with_icon(icon, label) if icon else label
+        header.size_hint_y = None
+        header.height = dp(24)
+        card.add_widget(header)
         return card
 
     # ─── Transport Controls ──────────────────────────────
@@ -408,18 +424,28 @@ class PlayerScreen(MDScreen):
     def _toggle_play(self, *args):
         if self._engine.is_playing:
             self._engine.pause()
-        elif self._engine.is_paused:
-            self._engine.resume()
-        elif self._session:
-            self._engine.play_session(self._session)
-        else:
-            # Free play mode
-            self._engine.play_free()
+            return
+
+        from kivymd.app import MDApp
+        MDApp.get_running_app().stop_other_audio(self._engine)
+        try:
+            if self._engine.is_paused:
+                self._engine.resume()
+            elif self._wav_info:
+                self._engine.play_wav(self._wav_info["filepath"])
+            elif self._session:
+                self._engine.play_session(self._session)
+            else:
+                self._engine.play_free()
+        except Exception as error:
+            self._engine.stop()
+            self._show_audio_status(f"Audioausgabe konnte nicht gestartet werden\n{error}")
 
     def _stop(self, *args):
         self._engine.stop()
         self._progress_bar.value = 0
         self._time_current.text = "00:00"
+        self._waveform_display.clear_data()
 
     def _go_back(self):
         if self._engine.is_playing:
@@ -445,12 +471,14 @@ class PlayerScreen(MDScreen):
     def _on_live_freq(self, channel, value):
         label = self._freq_a_label if channel == 'a' else self._freq_b_label
         label.text = f"{int(value)} Hz"
-        self._engine.set_frequency(channel, value)
+        if not self._showing_live_params:
+            self._engine.set_frequency(channel, value)
 
     def _on_live_amp(self, channel, value):
         label = self._amp_a_label if channel == 'a' else self._amp_b_label
         label.text = f"{int(value)}%"
-        self._engine.set_amplitude(channel, value / 100.0)
+        if not self._showing_live_params:
+            self._engine.set_amplitude(channel, value / 100.0)
 
     def _on_live_waveform(self, channel, waveform):
         btn = self._wf_a_btn if channel == 'a' else self._wf_b_btn
@@ -470,20 +498,22 @@ class PlayerScreen(MDScreen):
         rate = value / 10.0
         label = self._mrate_a_label if channel == 'a' else self._mrate_b_label
         label.text = f"{rate:.1f} Hz"
-        self._engine.set_modulation(
-            channel,
-            self._engine.live_params.mod_type_a if channel == 'a' else self._engine.live_params.mod_type_b,
-            rate=rate,
-        )
+        if not self._showing_live_params:
+            self._engine.set_modulation(
+                channel,
+                self._engine.live_params.mod_type_a if channel == 'a' else self._engine.live_params.mod_type_b,
+                rate=rate,
+            )
 
     def _on_live_mod_depth(self, channel, value):
         label = self._mdepth_a_label if channel == 'a' else self._mdepth_b_label
         label.text = f"{int(value)}%"
-        self._engine.set_modulation(
-            channel,
-            self._engine.live_params.mod_type_a if channel == 'a' else self._engine.live_params.mod_type_b,
-            depth=value / 100.0,
-        )
+        if not self._showing_live_params:
+            self._engine.set_modulation(
+                channel,
+                self._engine.live_params.mod_type_a if channel == 'a' else self._engine.live_params.mod_type_b,
+                depth=value / 100.0,
+            )
 
     # ─── Callbacks ──────────────────────────────────────
 
@@ -499,13 +529,28 @@ class PlayerScreen(MDScreen):
         """Called when a new segment starts playing."""
         pass  # Handled in _update_ui
 
+    def _show_audio_status(self, message):
+        self._audio_status.text = message
+        self._audio_status.opacity = 1 if message else 0
+        self._audio_status.height = dp(44) if message else 0
+
     def _update_ui(self, dt):
         """Periodic UI update (called by Clock)."""
+        if self._engine.is_playing and self._engine.audio_fault:
+            self._engine.stop()
+            self._play_btn.icon = "play"
+            self._waveform_display.clear_data()
+            self._show_audio_status(f"Wiedergabe gestoppt\n{self._engine.audio_fault}")
+            return
+        if self._engine.is_playing and self._audio_status.height:
+            self._show_audio_status("")
+
         # Detect session end (flag set by audio callback thread)
         if self._engine.is_playing and getattr(self._engine, '_session_finished', False):
             self._engine.stop()
             self._progress_bar.value = 100
-            self._segment_label.text = "Session beendet"
+            self._time_current.text = self._time_total.text
+            self._segment_label.text = "WAV beendet" if self._wav_info else "Session beendet"
             return
 
         # Update play button icon
@@ -515,18 +560,22 @@ class PlayerScreen(MDScreen):
             self._play_btn.icon = "play"
 
         # Update progress
-        if self._session and self._engine.is_playing:
-            total = self._session.total_duration
+        if (self._session or self._wav_info) and self._engine.is_playing:
+            total = self._engine.session_duration
             pos = self._engine.position
             if total > 0:
                 self._progress_bar.value = (pos / total) * 100
 
             self._time_current.text = self._format_time(pos)
             self._time_total.text = self._format_time(total)
+            if self._wav_info:
+                self._segment_label.text = "WAV-Audio"
 
             # Update segment info
             seg = self._engine.current_segment
-            if seg:
+            if seg and seg is not self._shown_segment:
+                self._shown_segment = seg
+                self._sync_live_controls()
                 idx = self._engine._current_segment_idx
                 total_segs = len(self._session.segments)
                 self._segment_label.text = (
@@ -540,25 +589,32 @@ class PlayerScreen(MDScreen):
                 self._waveform_tick = 0
                 self._update_waveform_preview()
 
-    def _update_waveform_preview(self):
-        """Generate a preview of the current waveform for display."""
+    def _sync_live_controls(self):
+        params = self._engine.live_params.get_snapshot()
+        self._showing_live_params = True
         try:
-            params = self._engine.live_params.get_snapshot()
-            if self._preview_gen is None:
-                from core.waveforms import StereoWaveformGenerator
-                self._preview_gen = StereoWaveformGenerator(44100)
-            stereo = self._preview_gen.generate_stereo(
-                waveform_a=params['waveform_a'],
-                frequency_a=params['frequency_a'],
-                amplitude_a=params['amplitude_a'],
-                waveform_b=params['waveform_b'],
-                frequency_b=params['frequency_b'],
-                amplitude_b=params['amplitude_b'],
-                num_samples=500,
-            )
+            for channel in ("a", "b"):
+                frequency = params[f"frequency_{channel}"]
+                freq_slider = getattr(self, f"_freq_{channel}_slider")
+                freq_slider.max = max(1000, frequency)
+                freq_slider.value = frequency
+                getattr(self, f"_amp_{channel}_slider").value = params[f"amplitude_{channel}"] * 100
+                getattr(self, f"_mrate_{channel}_slider").value = params[f"mod_rate_{channel}"] * 10
+                getattr(self, f"_mdepth_{channel}_slider").value = params[f"mod_depth_{channel}"] * 100
+                waveform = params[f"waveform_{channel}"]
+                getattr(self, f"_wf_{channel}_btn").text = waveform.value.capitalize()
+                modulation = params[f"mod_type_{channel}"]
+                getattr(self, f"_mod_{channel}_btn").text = (
+                    "Keine" if modulation == ModulationType.NONE else modulation.value.upper()
+                )
+        finally:
+            self._showing_live_params = False
+
+    def _update_waveform_preview(self):
+        """Show the samples submitted for playback, including channel routing."""
+        stereo = self._engine.output_preview
+        if stereo is not None:
             self._waveform_display.set_data(stereo[:, 0], stereo[:, 1])
-        except Exception:
-            pass
 
     @staticmethod
     def _format_time(seconds: float) -> str:
@@ -568,34 +624,60 @@ class PlayerScreen(MDScreen):
 
     # ─── Public API ─────────────────────────────────────
 
+    def _show_generator_controls(self, visible):
+        if not self._built:
+            return
+        for card in self._generator_controls:
+            if visible and card.parent is None:
+                self._controls_content.add_widget(card)
+            elif not visible and card.parent is not None:
+                self._controls_content.remove_widget(card)
+
+    def load_and_play_wav(self, info):
+        """Load a saved WAV in the transport controls."""
+        if not self._built:
+            self._build_ui()
+            self._built = True
+        self._stop()
+        self._session = None
+        self._wav_info = info
+        self._show_generator_controls(False)
+        self._session_name_label.text = info["name"]
+        self._segment_label.text = "WAV-Audio"
+        self._time_total.text = info["duration"]
+        self._waveform_display.clear_data()
+        self._toggle_play()
+
     def load_and_play(self, session: Session):
         """Load a session and start playing."""
+        if not self._engine.is_stopped:
+            self._engine.stop()
         self._session = session
+        self._shown_segment = None
+        self._wav_info = None
+        self._show_generator_controls(True)
 
         if self._built:
             self._session_name_label.text = session.name
-            self._time_total.text = self._format_time(session.total_duration)
+            self._time_total.text = self._format_time(session.rendered_duration)
             self._segment_label.text = f"{len(session.segments)} Segmente"
 
-            # Update slider positions from first segment
-            if session.segments:
-                seg = session.segments[0]
-                self._freq_a_slider.value = float(seg.channel_a.frequency)
-                self._amp_a_slider.value = float(seg.channel_a.amplitude * 100)
-                self._freq_b_slider.value = float(seg.channel_b.frequency)
-                self._amp_b_slider.value = float(seg.channel_b.amplitude * 100)
-                self._wf_a_btn.text = seg.channel_a.waveform.value.capitalize()
-                self._wf_b_btn.text = seg.channel_b.waveform.value.capitalize()
-
         try:
+            from kivymd.app import MDApp
+            MDApp.get_running_app().stop_other_audio(self._engine)
             self._engine.play_session(session)
-        except Exception as e:
-            self._session_name_label.text = f"Fehler: {e}"
+        except Exception as error:
+            if self._built:
+                self._show_audio_status(f"Audioausgabe konnte nicht gestartet werden\n{error}")
 
     def load_session(self, session: Session):
         """Load a session without starting playback."""
+        if self._wav_info and not self._engine.is_stopped:
+            self._engine.stop()
+        self._wav_info = None
+        self._show_generator_controls(True)
         self._session = session
         if self._built:
             self._session_name_label.text = session.name
-            self._time_total.text = self._format_time(session.total_duration)
+            self._time_total.text = self._format_time(session.rendered_duration)
             self._segment_label.text = f"{len(session.segments)} Segmente"

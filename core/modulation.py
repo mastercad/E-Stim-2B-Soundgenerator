@@ -12,6 +12,11 @@ from enum import Enum
 from typing import Optional
 
 
+def fm_time_offset(times, rate, depth):
+    """Time shift applied to the carrier phase before waveform synthesis."""
+    return 0.01 * depth * np.sin(2 * np.pi * rate * times)
+
+
 class ModulationType(Enum):
     """Available modulation types."""
     NONE = "none"
@@ -21,7 +26,11 @@ class ModulationType(Enum):
     TREMOLO = "tremolo"     # Rhythmic amplitude variation
     RAMP_UP = "ramp_up"     # Gradual intensity increase
     RAMP_DOWN = "ramp_down" # Gradual intensity decrease
+    GROUPED = "gruppenpuls"    # Accented groups with smooth edges
     WAVE = "wave"           # Wave-shaped intensity
+
+
+RAMP_MODULATIONS = (ModulationType.RAMP_UP, ModulationType.RAMP_DOWN)
 
 
 @dataclass
@@ -47,7 +56,11 @@ class EnvelopeADSR:
         phases are proportionally scaled.
         """
         num_samples = int(duration * sample_rate)
-        envelope = np.zeros(num_samples)
+        return self.generate_slice(duration, sample_rate, 0, num_samples)
+
+    def generate_slice(self, duration: float, sample_rate: int, start: int, stop: int) -> np.ndarray:
+        num_samples = int(duration * sample_rate)
+        envelope = np.empty(stop - start)
 
         total_adr = self.attack + self.decay + self.release
         sustain_time = max(0, duration - total_adr)
@@ -66,31 +79,21 @@ class EnvelopeADSR:
             s_samples = int(sustain_time * sample_rate)
             r_samples = num_samples - a_samples - d_samples - s_samples
 
-        idx = 0
-
-        # Attack: 0 → 1.0
-        if a_samples > 0:
-            envelope[idx:idx + a_samples] = np.linspace(0, 1.0, a_samples)
-            idx += a_samples
-
-        # Decay: 1.0 → sustain
-        if d_samples > 0:
-            envelope[idx:idx + d_samples] = np.linspace(1.0, self.sustain, d_samples)
-            idx += d_samples
-
-        # Sustain
-        if s_samples > 0:
-            envelope[idx:idx + s_samples] = self.sustain
-            idx += s_samples
-
-        # Release: sustain → 0
-        if r_samples > 0:
-            start_level = self.sustain if s_samples > 0 or d_samples > 0 else (
-                envelope[idx - 1] if idx > 0 else 0
-            )
-            envelope[idx:idx + r_samples] = np.linspace(start_level, 0, r_samples)
-
-        return envelope[:num_samples]
+        release_start = self.sustain if s_samples or d_samples else float(a_samples > 1)
+        offset = 0
+        phases = (
+            (a_samples, 0.0, 1.0),
+            (d_samples, 1.0, self.sustain),
+            (s_samples, self.sustain, self.sustain),
+            (r_samples, release_start, 0.0),
+        )
+        for count, first, last in phases:
+            lo, hi = max(start, offset), min(stop, offset + count)
+            if lo < hi:
+                indices = np.arange(lo - offset, hi - offset)
+                envelope[lo - start:hi - start] = first + (last - first) * indices / max(1, count - 1)
+            offset += count
+        return envelope
 
 
 @dataclass
@@ -115,16 +118,11 @@ class Modulator:
 
     def __init__(self, sample_rate: int = 44100):
         self.sample_rate = sample_rate
-        self._phase = 0.0            # cumulative sample count
-        self._phase_wrapped = 0.0    # wrapped phase for periodic functions
-        # Wrap period: 1 second of samples — keeps t values small for sin()
-        # while remaining an integer number of samples so t stays continuous.
-        self._wrap_period = float(sample_rate)
+        self._sample_count = 0
 
     def reset_phase(self):
-        """Reset modulation phase."""
-        self._phase = 0.0
-        self._phase_wrapped = 0.0
+        """Reset modulation time."""
+        self._sample_count = 0
 
     def apply(
         self,
@@ -148,17 +146,15 @@ class Modulator:
 
         num_samples = len(signal) if signal.ndim == 1 else signal.shape[0]
 
+        offset = self._sample_count if continuous else 0
+        t = (np.arange(num_samples) + offset) / self.sample_rate
         if continuous:
-            # Absolute time (for ramp effects that need to know total elapsed time)
-            t_abs = (np.arange(num_samples) + self._phase) / self.sample_rate
-            # Wrapped time (for periodic effects — prevents float precision loss)
-            t = (np.arange(num_samples) + self._phase_wrapped) / self.sample_rate
-            self._phase += num_samples
-            self._phase_wrapped = (self._phase_wrapped + num_samples) % self._wrap_period
-        else:
-            t = np.arange(num_samples) / self.sample_rate
-            t_abs = t
+            self._sample_count += num_samples
 
+        return self.apply_at(signal, t, params)
+
+    def apply_at(self, signal: np.ndarray, t: np.ndarray, params: ModulationParams) -> np.ndarray:
+        """Apply modulation at the given segment-local times."""
         modulator_func = {
             ModulationType.AM: self._am,
             ModulationType.FM: self._fm,
@@ -167,15 +163,13 @@ class Modulator:
             ModulationType.RAMP_UP: self._ramp_up,
             ModulationType.RAMP_DOWN: self._ramp_down,
             ModulationType.WAVE: self._wave,
+            ModulationType.GROUPED: self._grouped,
         }
 
         func = modulator_func.get(params.mod_type)
         if func is None:
             return signal.copy()
 
-        # Ramp effects need absolute time, periodic effects use wrapped time
-        if params.mod_type in (ModulationType.RAMP_UP, ModulationType.RAMP_DOWN):
-            return func(signal, t_abs, params)
         return func(signal, t, params)
 
     def apply_envelope(
@@ -211,9 +205,8 @@ class Modulator:
         For real-time use, this modulates the playback speed.
         """
         num_samples = len(t)
-        mod = params.depth * np.sin(2 * np.pi * params.rate * t)
-        # Create a modulated time index
-        indices = np.arange(num_samples) + mod * self.sample_rate * 0.01
+        # Create a modulated time index for pre-existing audio.
+        indices = np.arange(num_samples) + fm_time_offset(t, params.rate, params.depth) * self.sample_rate
         indices = np.clip(indices, 0, num_samples - 1).astype(int)
         if signal.ndim == 2:
             return signal[indices]
@@ -270,3 +263,11 @@ class Modulator:
         if signal.ndim == 2:
             return signal * mod[:, np.newaxis]
         return signal * mod
+
+    def _grouped(self, signal: np.ndarray, t: np.ndarray, params: ModulationParams) -> np.ndarray:
+        """Repeat an accent, two lighter pulses, and a rest."""
+        beat = t * params.rate
+        accent = np.array([1.0, 0.62, 0.78, 0.0])[np.floor(beat).astype(np.int64) % 4]
+        pulse = np.sin(np.pi * (beat % 1.0)) ** 2
+        gain = 1.0 - params.depth * (1.0 - accent * pulse)
+        return signal * (gain[:, None] if signal.ndim == 2 else gain)

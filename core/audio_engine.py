@@ -9,25 +9,24 @@ Handles real-time audio generation and playback with support for:
 """
 
 import threading
-import time
+import wave
+from time import perf_counter
 import numpy as np
 from enum import Enum
+from importlib.util import find_spec
 from typing import Optional, Callable, Dict, Any
 from dataclasses import dataclass, field
 
 from .android_audio import create_audio_stream, is_android
 
-try:
-    import sounddevice as sd
-    HAS_AUDIO = True
-except ImportError:
-    # On Android, sounddevice won't be available but AudioTrack will
-    HAS_AUDIO = is_android()
+# PortAudio enumerates devices on import. Leave that to stream creation.
+HAS_AUDIO = find_spec("sounddevice") is not None or is_android()
 
 from .waveforms import WaveformType, StereoWaveformGenerator
-from .modulation import Modulator, ModulationParams, ModulationType, EnvelopeADSR
-from .patterns import PatternSegment, ChannelConfig, TransitionType
+from .modulation import Modulator, ModulationParams, ModulationType, RAMP_MODULATIONS, fm_time_offset
+from .patterns import PatternSegment, ChannelConfig
 from .session import Session
+from .session_render import SessionRenderer
 
 
 class EngineState(Enum):
@@ -142,15 +141,19 @@ class AudioEngine:
     BUFFER_SIZE = 2048   # Samples per buffer (~46 ms at 44100 – more stable)
     SAMPLE_RATE = 44100
     CROSSFADE_SAMPLES = 64  # ~1.5 ms crossfade to eliminate clicks
+    MODULATION_SMOOTHING_SECONDS = .035
+    TRANSPORT_FADE_SECONDS = .04
+    START_SILENCE_SECONDS = .06
 
-    def __init__(self, sample_rate: int = 44100, buffer_size: int = 2048):
+    def __init__(self, sample_rate: int = 44100, buffer_size: int = 2048, stream_factory=None):
         self.sample_rate = sample_rate
+        self._output_rate = sample_rate
+        self._stream_factory = stream_factory
         self.BUFFER_SIZE = buffer_size
 
         # Audio generators
         self.generator = StereoWaveformGenerator(sample_rate)
-        self.modulator_a = Modulator(sample_rate)
-        self.modulator_b = Modulator(sample_rate)
+        self.modulator = Modulator(sample_rate)
 
         # State
         self.state = EngineState.STOPPED
@@ -159,26 +162,33 @@ class AudioEngine:
         # Crossfade: only applied when parameters change between buffers
         self._prev_tail: Optional[np.ndarray] = None
         self._prev_params: Optional[Dict[str, Any]] = None  # detect changes
-        self._needs_crossfade = False
 
         # Pre-compute crossfade curves (avoids allocation in callback)
         cf = self.CROSSFADE_SAMPLES
-        self._fade_in = np.linspace(0.0, 1.0, cf, dtype=np.float32).reshape(-1, 1)
-        self._fade_out = 1.0 - self._fade_in
+        self._fade_out = np.linspace(1.0, 0.0, cf, dtype=np.float32).reshape(-1, 1)
 
-        # Re-usable modulation param objects (avoid per-buffer allocation)
-        self._mod_params_a: Optional[ModulationParams] = None
-        self._mod_params_b: Optional[ModulationParams] = None
+        self._free_modulation = [None, None]
+        self._start_fade_samples = 0
+        self._start_silence_samples = 0
+        self._stop_fade_samples = None
+        self._output_silent = threading.Event()
+        self._configure_output_rate(sample_rate)
+        self._wav = None
+        self.output_preview = None
 
         # Session playback
         self._session: Optional[Session] = None
         self._session_position = 0.0  # Current playback position in seconds
         self._current_segment_idx = 0
-        self._session_start_time = 0.0
+        self._session_renderer: Optional[SessionRenderer] = None
+        self._session_sample = 0
+        self._session_overrides = {}
+        self._seek_fade_remaining = 0
         self._session_finished = False  # set True when non-loop session ends
 
         # Stream
         self._stream = None
+        self.audio_fault = None
 
         # Callbacks
         self._on_position_update: Optional[Callable[[float, int], None]] = None
@@ -220,11 +230,12 @@ class AudioEngine:
             return
 
         self._session = None
+        self._session_renderer = None
+        self._prev_params = None
         self._prev_tail = None
         self._session_finished = False
+        self._free_modulation = [None, None]
         self.generator.reset_phase()
-        self.modulator_a.reset_phase()
-        self.modulator_b.reset_phase()
 
         self._start_stream()
         self._set_state(EngineState.PLAYING)
@@ -238,74 +249,128 @@ class AudioEngine:
 
         self.stop()
 
+        renderer = SessionRenderer(session, self.sample_rate)
+        if not renderer.sample_count:
+            raise ValueError("Session hat keine Segmente mit Audiodaten")
         self._session = session
+        self._session_renderer = renderer
+        self._session_sample = 0
         self._session_position = 0.0
-        self._current_segment_idx = 0
-        self._prev_tail = None
+        self._session_overrides.clear()
+        self._seek_fade_remaining = 0
         self._session_finished = False
-        self.live_params.master_volume = session.master_volume
-
-        if session.segments:
-            self.live_params.load_from_segment(session.segments[0])
-            if self._on_segment_change:
-                self._on_segment_change(0, session.segments[0])
-
-        self.generator.reset_phase()
-        self.modulator_a.reset_phase()
-        self.modulator_b.reset_phase()
+        self.live_params.update(master_volume=session.master_volume)
+        self._load_session_segment(renderer.segment_index(0))
+        self._previous_session_mix = self.live_params.get_snapshot()
 
         self._start_stream()
-        self._session_start_time = time.time()
+        self._set_state(EngineState.PLAYING)
+
+    def play_wav(self, filepath):
+        """Play a PCM WAV at its recorded sample rate."""
+        if not HAS_AUDIO:
+            raise RuntimeError("Kein Audio-Backend verfügbar")
+        self.stop()
+        source = wave.open(str(filepath), "rb")
+        try:
+            if source.getsampwidth() != 2 or source.getnchannels() not in (1, 2):
+                raise ValueError("Für die Wiedergabe wird eine 16-Bit-PCM-WAV mit einem oder zwei Kanälen benötigt")
+            if not source.getnframes() or not source.getframerate():
+                raise ValueError("Die WAV-Datei enthält keine Audiodaten")
+            self._wav = source
+            self.output_preview = None
+            self._session = None
+            self._session_finished = False
+            self._previous_session_mix = self.live_params.get_snapshot()
+            self._start_stream()
+        except Exception:
+            self._wav = None
+            source.close()
+            raise
         self._set_state(EngineState.PLAYING)
 
     def seek(self, position: float):
-        """Seek to a position in the session (in seconds)."""
-        if self._session is None:
-            return
-
+        """Seek on the rendered session timeline."""
         with self._lock:
-            self._session_position = max(0, min(position, self._session.total_duration))
-            # Find the correct segment
-            elapsed = 0.0
-            for i, seg in enumerate(self._session.segments):
-                if elapsed + seg.duration > self._session_position:
-                    if i != self._current_segment_idx:
-                        self._current_segment_idx = i
-                        self.live_params.load_from_segment(seg)
-                        if self._on_segment_change:
-                            self._on_segment_change(i, seg)
-                    break
-                elapsed += seg.duration
+            renderer = self._session_renderer
+            if renderer is None:
+                return
+            self._session_sample = min(renderer.sample_count, max(0, round(position * self.sample_rate)))
+            self._session_position = self._session_sample / self.sample_rate
+            self._session_finished = False
+            self._seek_fade_remaining = max(2, round(self.sample_rate * 0.01))
+            index = renderer.segment_index(self._session_sample)
+            if index != self._current_segment_idx:
+                self._load_session_segment(index)
 
     # ─── Common Controls ────────────────────────────────────────────
 
+    def _configure_output_rate(self, rate):
+        self._output_rate = rate
+        self._transport_fade_length = max(2, round(rate * self.TRANSPORT_FADE_SECONDS))
+        ramp = np.linspace(0, 1, self._transport_fade_length, dtype=np.float32)
+        self._transport_fade = ramp * ramp * (3 - 2 * ramp)
+
+    def _arm_output_start(self):
+        self._start_silence_samples = round(self._output_rate * self.START_SILENCE_SECONDS)
+        self._start_fade_samples = self._transport_fade_length
+        self._stop_fade_samples = None
+        self._output_silent.clear()
+
+    def _drain_output(self, stream):
+        """Wait for the fade to be rendered, then drain the backend queue."""
+        if self.audio_fault:
+            return False
+        self._output_silent.clear()
+        self._stop_fade_samples = self._transport_fade_length
+        timeout = .25 + 2 * self.BUFFER_SIZE / self._output_rate
+        if not self._output_silent.wait(timeout):
+            self._set_audio_fault("Ausblendung der Audioausgabe nicht bestätigt")
+            return False
+        if self.audio_fault:
+            return False
+        try:
+            stream.stop()
+        except Exception as error:
+            self._set_audio_fault(f"Audioausgabe konnte nicht beendet werden ({type(error).__name__})")
+            return False
+        return not self.audio_fault
+
     def pause(self):
-        """Pause playback."""
+        """Pause playback after fading the output to silence."""
         if self.state == EngineState.PLAYING:
-            if self._stream:
-                self._stream.stop()
+            if self._stream and not self._drain_output(self._stream):
+                self.stop()
+                return
             self._set_state(EngineState.PAUSED)
 
     def resume(self):
-        """Resume playback."""
+        """Resume playback from silence."""
         if self.state == EngineState.PAUSED:
+            self._arm_output_start()
             if self._stream:
                 self._stream.start()
             self._set_state(EngineState.PLAYING)
 
     def stop(self):
-        """Stop playback completely."""
+        """Fade out an active stream and close it."""
         if self._stream:
+            stream, self._stream = self._stream, None
+            if self.state == EngineState.PLAYING and self._stop_fade_samples is None:
+                self._drain_output(stream)
             try:
-                self._stream.stop()
-                self._stream.close()
+                stream.close()
             except Exception:
                 pass
-            self._stream = None
 
+        if self._wav is not None:
+            self._wav.close()
+            self._wav = None
         self._session_position = 0.0
         self._current_segment_idx = 0
+        self._session_renderer = None
         self._prev_tail = None
+        self._stop_fade_samples = None
         self._set_state(EngineState.STOPPED)
 
     def toggle_play_pause(self):
@@ -374,15 +439,25 @@ class AudioEngine:
             except Exception:
                 pass
 
+        self.audio_fault = None
+        self._configure_output_rate(self._wav.getframerate() if self._wav else self.sample_rate)
+        self._arm_output_start()
+        self.output_preview = None
         # Use platform-abstracted audio stream (sounddevice on Desktop, AudioTrack on Android)
-        self._stream = create_audio_stream(
-            samplerate=self.sample_rate,
+        factory = self._stream_factory or create_audio_stream
+        self._stream = factory(
+            samplerate=self._output_rate,
             channels=2,
             blocksize=self.BUFFER_SIZE,
             dtype='float32',
-            callback=self._audio_callback,
+            callback=self._audio_callback, on_error=self._set_audio_fault,
         )
-        self._stream.start()
+        try:
+            self._stream.start()
+        except Exception:
+            stream, self._stream = self._stream, None
+            stream.close()
+            raise
 
     def _params_changed(self, params: Dict[str, Any]) -> bool:
         """Check if audio-relevant parameters changed since last buffer."""
@@ -399,147 +474,279 @@ class AudioEngine:
                 or prev['mod_type_a'] != params['mod_type_a']
                 or prev['mod_type_b'] != params['mod_type_b'])
 
+    def _live_modulation_block(self, column, elapsed, easing, rate, depth):
+        """Continue oscillator phase and ease toward the latest control targets."""
+        phase, previous_rate, previous_depth = self._free_modulation[column] or (0.0, rate, depth)
+        tau = self.MODULATION_SMOOTHING_SECONDS
+        # Integrate the smoothed rate to get phase. The first sample uses
+        # the previous phase and depth exactly, even if both targets changed.
+        cycles = phase + rate * elapsed + (previous_rate - rate) * tau * easing
+        depths = previous_depth + (depth - previous_depth) * easing
+        next_rate = previous_rate + (rate - previous_rate) * easing[-1]
+        self._free_modulation[column] = (cycles[-1], next_rate, depths[-1])
+        return cycles[:-1], depths[:-1]
+
+    def _set_audio_fault(self, message):
+        if self.audio_fault is None:
+            self.audio_fault = message
+        self._output_silent.set()
+
     def _audio_callback(self, outdata, frames, time_info, status):
-        """
-        Audio callback - called by sounddevice for each buffer of audio data.
-        This runs in a separate thread and must be fast.
-
-        A short crossfade is applied ONLY when parameters change between
-        buffers (waveform type, amplitude jumps, modulation type) to
-        eliminate clicks.  Frequency changes are already smooth thanks
-        to the phase-accumulator in the waveform generator.
-        """
+        """Latch a fault before submitting any further signal to the backend."""
+        if getattr(status, "output_underflow", False) or getattr(status, "output_overflow", False):
+            self._set_audio_fault(f"Audioausgabe unterbrochen ({status})")
+        if self.audio_fault:
+            outdata.fill(0)
+            self.output_preview = None
+            return
+        started = perf_counter()
+        faded_out = False
         try:
-            # If session has finished, output silence (fade-out already applied)
-            if self._session_finished:
-                outdata[:] = 0
-                return
+            faded_out = self._render_output(outdata, frames)
+            if not np.isfinite(outdata).all():
+                self._set_audio_fault("Ungültige Werte im Audiosignal")
+            elif frames and perf_counter() - started > frames / self._output_rate:
+                self._set_audio_fault("Zeitlimit der Audioberechnung überschritten")
+        except Exception as error:
+            self._set_audio_fault(f"Fehler in der Audioberechnung ({type(error).__name__})")
+        if self.audio_fault:
+            outdata.fill(0)
+        if frames:
+            self.output_preview = outdata.copy()
+        if faded_out:
+            self._output_silent.set()
 
-            # Get current parameters (lock-free – see LiveParams.get_snapshot)
-            params = self.live_params.get_snapshot()
+    def _render_output(self, outdata, frames):
+        stopping = self._stop_fade_samples
+        if stopping == 0 or (stopping is not None and self._start_silence_samples):
+            self._stop_fade_samples = 0
+            outdata.fill(0)
+            return True
 
-            # Detect whether we need a crossfade this buffer
-            needs_xfade = self._needs_crossfade or self._params_changed(params)
-            self._needs_crossfade = False
-            self._prev_params = params
+        silent = min(frames, self._start_silence_samples)
+        outdata[:silent] = 0
+        self._start_silence_samples -= silent
+        if silent == frames:
+            return False
+        signal = outdata[silent:]
+        count = len(signal) if stopping is None else min(len(signal), stopping)
+        self._render_audio(signal[:count], count)
 
-            # Handle session segment tracking
-            if self._session:
-                self._update_session_position(frames)
+        length = self._transport_fade_length
+        if stopping is not None:
+            # Read the fade backwards from the current shutdown position.
+            gain = self._transport_fade[stopping - count:stopping][::-1]
+            if self._start_fade_samples:
+                gain = gain * self._transport_fade[length - self._start_fade_samples]
+            signal[:count] *= gain[:, None]
+            signal[count:] = 0
+            self._stop_fade_samples = stopping - count
+            return self._stop_fade_samples == 0
+        if self._start_fade_samples:
+            count = min(len(signal), self._start_fade_samples)
+            start = length - self._start_fade_samples
+            signal[:count] *= self._transport_fade[start:start + count, None]
+            self._start_fade_samples -= count
+        return False
 
-            # Generate stereo signal
-            stereo = self.generator.generate_stereo_block(
-                num_samples=frames,
-                waveform_a=params['waveform_a'],
-                frequency_a=params['frequency_a'],
-                amplitude_a=params['amplitude_a'],
-                duty_cycle_a=params['duty_cycle_a'],
-                waveform_b=params['waveform_b'],
-                frequency_b=params['frequency_b'],
-                amplitude_b=params['amplitude_b'],
-                duty_cycle_b=params['duty_cycle_b'],
-            )
-
-            # Apply modulation to Channel A
-            if params['mod_type_a'] != ModulationType.NONE:
-                if self._mod_params_a is None:
-                    self._mod_params_a = ModulationParams()
-                self._mod_params_a.mod_type = params['mod_type_a']
-                self._mod_params_a.rate = params['mod_rate_a']
-                self._mod_params_a.depth = params['mod_depth_a']
-                stereo[:, 0] = self.modulator_a.apply(stereo[:, 0], self._mod_params_a, continuous=True)
-
-            # Apply modulation to Channel B
-            if params['mod_type_b'] != ModulationType.NONE:
-                if self._mod_params_b is None:
-                    self._mod_params_b = ModulationParams()
-                self._mod_params_b.mod_type = params['mod_type_b']
-                self._mod_params_b.rate = params['mod_rate_b']
-                self._mod_params_b.depth = params['mod_depth_b']
-                stereo[:, 1] = self.modulator_b.apply(stereo[:, 1], self._mod_params_b, continuous=True)
-
-            # Apply balance (in-place)
-            balance = params['balance']
-            if balance != 0.0:
-                if balance < 0:
-                    stereo[:, 1] *= (1.0 + balance)
-                else:
-                    stereo[:, 0] *= (1.0 - balance)
-
-            # Apply master volume (in-place)
-            stereo *= params['master_volume']
-
-            # ── Crossfade with previous buffer tail ───────────
-            # ONLY when parameters actually changed – otherwise the
-            # phase-continuous waveform needs no blending and applying
-            # a crossfade unconditionally was the source of audible
-            # periodic flutter (~21 Hz artifact).
-            cf = min(self.CROSSFADE_SAMPLES, frames)
-            if needs_xfade and self._prev_tail is not None and cf > 0:
-                stereo[:cf] = (stereo[:cf] * self._fade_in[:cf]
-                               + self._prev_tail[-cf:] * self._fade_out[:cf])
-
-            # Always save tail (needed IF the next buffer has a param change)
-            self._prev_tail = stereo[-cf:].copy() if cf > 0 else None
-
-            # Clip to safe range and write (stereo is already float32)
-            np.clip(stereo, -1.0, 1.0, out=stereo)
-            outdata[:frames] = stereo
-
-        except Exception as e:
-            # On error, output silence
-            outdata[:] = 0
-            self._prev_tail = None
-            self._prev_params = None
-            print(f"Audio callback Fehler: {e}")
-
-    def _update_session_position(self, frames: int):
-        """Update session position and handle segment transitions."""
-        if not self._session or not self._session.segments:
+    def _render_audio(self, outdata, frames):
+        if self._wav is not None:
+            self._render_wav(outdata, frames)
+            return
+        if self._session_renderer is not None:
+            with self._lock:
+                self._render_session_callback(outdata, frames)
             return
 
-        # Advance position
-        self._session_position += frames / self.sample_rate
+        # Get current parameters (lock-free – see LiveParams.get_snapshot)
+        params = self.live_params.get_snapshot()
 
-        # Check if we've passed the end of the session
-        total = self._session.total_duration
-        if self._session_position >= total:
-            if self._session.loop:
-                self._session_position = 0.0
-                self._current_segment_idx = 0
-                self.live_params.load_from_segment(self._session.segments[0])
+        # Detect whether we need a crossfade this buffer
+        needs_xfade = self._params_changed(params)
+        previous_params = self._prev_params
+        self._prev_params = params
+
+        elapsed = np.arange(frames + 1) / self.sample_rate
+        easing = -np.expm1(-elapsed / self.MODULATION_SMOOTHING_SECONDS)
+        stereo = np.empty((frames, 2), dtype=np.float32)
+        for column, key, generator in (
+            (0, 'a', self.generator.channel_a),
+            (1, 'b', self.generator.channel_b),
+        ):
+            mode = params[f'mod_type_{key}']
+            rate = params[f'mod_rate_{key}']
+            depth = params[f'mod_depth_{key}']
+            if mode in RAMP_MODULATIONS and previous_params and mode != previous_params[f'mod_type_{key}']:
+                self._free_modulation[column] = None
+            cycles, depths = self._live_modulation_block(column, elapsed, easing, rate, depth)
+            offset = fm_time_offset(cycles, 1.0, depths) if mode == ModulationType.FM else None
+            signal = generator.generate(
+                params[f'waveform_{key}'], params[f'frequency_{key}'], num_samples=frames,
+                amplitude=params[f'amplitude_{key}'], duty_cycle=params[f'duty_cycle_{key}'],
+                continuous=True, time_offset=offset,
+            )
+            if mode not in (ModulationType.NONE, ModulationType.FM):
+                signal = self.modulator.apply_at(signal, cycles, ModulationParams(mode, 1.0, depths))
+            stereo[:, column] = signal
+
+        # Apply balance (in-place)
+        balance = params['balance']
+        if balance != 0.0:
+            if balance < 0:
+                stereo[:, 1] *= (1.0 + balance)
             else:
-                # Session finished — mark for stop
-                self._session_position = total
-                self._session_finished = True
-                return
+                stereo[:, 0] *= (1.0 - balance)
 
-        # Find current segment
-        elapsed = 0.0
-        for i, seg in enumerate(self._session.segments):
-            if elapsed + seg.duration > self._session_position:
-                if i != self._current_segment_idx:
-                    self._current_segment_idx = i
-                    self._apply_segment_transition(seg)
-                    if self._on_segment_change:
-                        self._on_segment_change(i, seg)
-                break
-            elapsed += seg.duration
+        # Apply master volume (in-place)
+        stereo *= params['master_volume']
 
-        # Notify position update (throttled – skip most buffers)
-        if self._on_position_update:
-            self._position_cb_counter += 1
-            if self._position_cb_counter >= self._POSITION_CB_EVERY:
-                self._position_cb_counter = 0
-                self._on_position_update(self._session_position, self._current_segment_idx)
+        # Smooth discontinuities caused by a live parameter change.
+        # Continue from the last output sample without replaying old samples.
+        cf = min(self.CROSSFADE_SAMPLES, frames)
+        if needs_xfade and self._prev_tail is not None and cf > 0:
+            correction = self._prev_tail - stereo[0]
+            stereo[:cf] += correction * self._fade_out[:cf]
 
-    def _apply_segment_transition(self, new_segment: PatternSegment):
-        """Apply transition effect when changing segments."""
-        # For now, load segment parameters directly
-        # TODO: Implement crossfade transitions between segments
-        self.live_params.load_from_segment(new_segment)
+        np.clip(stereo, -1.0, 1.0, out=stereo)
+        self._prev_tail = stereo[-1].copy() if frames else None
+        outdata[:frames] = stereo
+
+    def _render_wav(self, outdata, frames):
+        source = self._wav
+        remaining = source.getnframes() - source.tell()
+        count = min(frames, remaining)
+        outdata.fill(0)
+        if count == 0:
+            self._session_finished = True
+            return
+        channels = source.getnchannels()
+        samples = np.frombuffer(source.readframes(count), dtype="<i2")
+        if samples.size != count * channels:
+            raise ValueError("WAV-Datei unvollständig")
+        audio = outdata[:count]
+        audio[:] = samples.reshape(count, channels)
+        audio *= 1 / 32768
+        params = self.live_params.get_snapshot()
+        previous_gain = self._session_gain(self._previous_session_mix)
+        gain = self._session_gain(params)
+        self._previous_session_mix = params
+        fade_count = min(count, self.CROSSFADE_SAMPLES)
+        audio[:fade_count] *= gain + (previous_gain - gain) * self._fade_out[:fade_count]
+        audio[fade_count:] *= gain
+
+        # A WAV from another source can end at a nonzero sample.
+        ending = min(count, max(0, count + self._transport_fade_length - remaining))
+        if ending:
+            first = remaining - count
+            audio[-ending:] *= self._transport_fade[first:first + ending][::-1, None]
+        self._session_position = source.tell() / source.getframerate()
+
+    def _load_session_segment(self, index):
+        self._current_segment_idx = index
+        segment = self._session.segments[index]
+        if not segment.is_pause:
+            self.live_params.load_from_segment(segment)
+        self._session_overrides.pop(index, None)
+        if self._on_segment_change:
+            self._on_segment_change(index, segment)
+
+    def _capture_session_controls(self, params):
+        index = self._current_segment_idx
+        segment = self._session.segments[index]
+        if segment.is_pause:
+            return None
+        channels = tuple(
+            ChannelConfig(params[f'waveform_{key}'], params[f'frequency_{key}'],
+                          params[f'amplitude_{key}'], params[f'duty_cycle_{key}'],
+                          channel.phase_offset, channel.freq_min, channel.freq_max,
+                          channel.end_frequency if params[f'frequency_{key}'] == channel.frequency else None)
+            for key, channel in zip(('a', 'b'), (segment.channel_a, segment.channel_b))
+        )
+        modulations = tuple(
+            ModulationParams(params[f'mod_type_{key}'], params[f'mod_rate_{key}'],
+                             params[f'mod_depth_{key}'], modulation.envelope)
+            for key, modulation in zip(('a', 'b'), (segment.modulation_a, segment.modulation_b))
+        )
+        previous = self._session_overrides.get(
+            index, ((segment.channel_a, segment.channel_b), (segment.modulation_a, segment.modulation_b))
+        )
+        current = (channels, modulations)
+        if current == previous:
+            return None
+        self._session_overrides[index] = current
+        return index, previous
+
+    @staticmethod
+    def _session_gain(params):
+        balance = params['balance']
+        return np.array([1.0 - max(balance, 0.0), 1.0 + min(balance, 0.0)],
+                        dtype=np.float32) * params['master_volume']
+
+    def _render_session_callback(self, outdata, frames):
+        renderer = self._session_renderer
+        outdata[:] = 0
+        if self._session_sample >= renderer.sample_count and not self._session.loop:
+            self._session_finished = True
+            return
+
+        params = self.live_params.get_snapshot()
+        changed = self._capture_session_controls(params)
+        old_gain = self._session_gain(self._previous_session_mix)
+        gain = self._session_gain(params)
+        self._previous_session_mix = params
+        offset = 0
+        while offset < frames:
+            if self._session_sample >= renderer.sample_count:
+                if not self._session.loop:
+                    break
+                self._session_sample = 0
+                self._session_overrides.clear()
+                self._load_session_segment(renderer.segment_index(0))
+
+            index = renderer.segment_index(self._session_sample)
+            if index != self._current_segment_idx:
+                self._load_session_segment(index)
+
+            count = min(frames - offset, renderer.sample_count - self._session_sample)
+            stereo = renderer.render(self._session_sample, count, self._session_overrides)
+            fade_count = min(count, self.CROSSFADE_SAMPLES)
+            if offset == 0 and changed:
+                index, previous = changed
+                old_overrides = {**self._session_overrides, index: previous}
+                old = renderer.render(self._session_sample, fade_count, old_overrides)
+                weight = self._fade_out[:fade_count]
+                stereo[:fade_count] += (old - stereo[:fade_count]) * weight
+            if offset == 0 and not np.array_equal(old_gain, gain):
+                stereo[:fade_count] *= gain + (old_gain - gain) * self._fade_out[:fade_count]
+                stereo[fade_count:] *= gain
+            else:
+                stereo *= gain
+            if self._seek_fade_remaining:
+                fade_length = max(2, round(self.sample_rate * 0.01))
+                fade_count = min(count, self._seek_fade_remaining)
+                start = fade_length - self._seek_fade_remaining
+                stereo[:fade_count] *= (np.arange(start, start + fade_count) / (fade_length - 1))[:, None]
+                self._seek_fade_remaining -= fade_count
+            np.clip(stereo, -1.0, 1.0, out=stereo)
+            outdata[offset:offset + count] = stereo
+            self._session_sample += count
+            offset += count
+
+        self._session_position = self._session_sample / self.sample_rate
+        self._position_cb_counter += 1
+        if self._on_position_update and self._position_cb_counter >= self._POSITION_CB_EVERY:
+            self._position_cb_counter = 0
+            self._on_position_update(self._session_position, self._current_segment_idx)
 
     # ─── Properties ─────────────────────────────────────────────────
+
+    @property
+    def session_duration(self) -> float:
+        if self._wav is not None:
+            return self._wav.getnframes() / self._wav.getframerate()
+        if self._session_renderer is None:
+            return 0.0
+        return self._session_renderer.sample_count / self.sample_rate
 
     @property
     def position(self) -> float:
@@ -553,6 +760,10 @@ class AudioEngine:
             if self._current_segment_idx < len(self._session.segments):
                 return self._session.segments[self._current_segment_idx]
         return None
+
+    @property
+    def playback_finished(self) -> bool:
+        return self._session_finished
 
     @property
     def is_playing(self) -> bool:

@@ -52,6 +52,7 @@ class WaveformGenerator:
         duty_cycle: float = 0.5,
         phase_offset: float = 0.0,
         continuous: bool = False,
+        time_offset: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """
         Generate a waveform.
@@ -101,6 +102,23 @@ class WaveformGenerator:
             else:
                 t = np.arange(num_samples) / self.sample_rate
 
+        if time_offset is not None:
+            phase += 2 * np.pi * frequency * time_offset
+            if len(t):
+                t = t + time_offset
+        return self._render(waveform_type, phase, t, frequency, amplitude, duty_cycle,
+                            duration or num_samples / self.sample_rate)
+
+    def render_at(self, waveform_type: WaveformType, times: np.ndarray, frequency: float,
+                  amplitude: float, duty_cycle: float, duration: float,
+                  phase_offset: float = 0.0, end_frequency=None) -> np.ndarray:
+        cycles = frequency * times
+        if end_frequency is not None and duration > 0:
+            cycles += 0.5 * (end_frequency - frequency) * times ** 2 / duration
+        phase = 2 * np.pi * cycles + phase_offset
+        return self._render(waveform_type, phase, times, frequency, amplitude, duty_cycle, duration)
+
+    def _render(self, waveform_type, phase, t, frequency, amplitude, duty_cycle, duration):
         generators = {
             WaveformType.SINE: self._sine,
             WaveformType.SQUARE: self._square,
@@ -108,7 +126,7 @@ class WaveformGenerator:
             WaveformType.SAWTOOTH: self._sawtooth,
             WaveformType.PULSE: lambda p: self._pulse(p, duty_cycle),
             WaveformType.NOISE: lambda p: self._noise(len(p)),
-            WaveformType.CHIRP: lambda p: self._chirp(t, frequency, frequency * 2, duration or num_samples / self.sample_rate),
+            WaveformType.CHIRP: lambda p: self._chirp(t, frequency, frequency * 2, duration),
             WaveformType.BURST: lambda p: self._burst(t, frequency, duty_cycle),
         }
 

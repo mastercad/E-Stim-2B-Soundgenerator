@@ -43,6 +43,7 @@ from kivymd.uix.list import OneLineIconListItem, IconLeftWidget
 from kivymd.uix.label import MDLabel
 
 # Import screens
+from core.audio_output import SharedAudioOutput
 from ui.screens.home_screen import HomeScreen
 from ui.screens.generator_screen import GeneratorScreen
 from ui.screens.session_builder_screen import SessionBuilderScreen
@@ -62,6 +63,7 @@ class EStimSoundGeneratorApp(MDApp):
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._audio_output = SharedAudioOutput()
         self.title = "E-Stim 2B Sound Generator"
         self.icon = ""  # TODO: Add app icon
 
@@ -99,10 +101,10 @@ class EStimSoundGeneratorApp(MDApp):
 
         # Register all screens
         self.sm.add_widget(HomeScreen())
-        self.sm.add_widget(GeneratorScreen())
-        self.sm.add_widget(SessionBuilderScreen())
+        self.sm.add_widget(GeneratorScreen(stream_factory=self._audio_output.open))
+        self.sm.add_widget(SessionBuilderScreen(stream_factory=self._audio_output.open))
         self.sm.add_widget(AutoGeneratorScreen())
-        self.sm.add_widget(PlayerScreen())
+        self.sm.add_widget(PlayerScreen(stream_factory=self._audio_output.open))
         self.sm.add_widget(LibraryScreen())
         self.sm.add_widget(SettingsScreen())
 
@@ -195,6 +197,14 @@ class EStimSoundGeneratorApp(MDApp):
         for d in dirs:
             os.makedirs(d, exist_ok=True)
 
+    def stop_other_audio(self, active_engine):
+        """Keep two screens from playing through the same output concurrently."""
+        for screen in self.sm.screens:
+            engine = getattr(screen, "_engine", None)
+            if engine is not None and engine is not active_engine and engine.is_playing:
+                stop = getattr(screen, "_stop_playback", engine.stop)
+                stop()
+
     def on_stop(self):
         """Clean up when app closes."""
         # Stop any running audio engines in screens
@@ -204,6 +214,7 @@ class EStimSoundGeneratorApp(MDApp):
                     screen._engine.stop()
                 except Exception:
                     pass
+        self._audio_output.close()
 
 
 def main():

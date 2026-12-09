@@ -6,13 +6,14 @@ from kivy.metrics import dp
 
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
+from ui.widgets.icon_label import with_icon
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
 from kivymd.uix.button import MDFlatButton, MDIconButton
 from ui.widgets.card_container import CardBox
 from kivymd.uix.slider import MDSlider
-from kivymd.uix.selectioncontrol import MDSwitch
+from ui.widgets.icon_switch import IconSwitch
 from kivymd.uix.menu import MDDropdownMenu
 
 
@@ -117,22 +118,20 @@ class SettingsScreen(MDScreen):
 
         # Soft start
         from kivy.clock import Clock
-        soft_start_box = MDBoxLayout(size_hint_y=None, height=dp(40))
+        soft_start_box = MDBoxLayout(size_hint_y=None, height=dp(40), padding=[0, 0, dp(24), 0])
         soft_start_box.add_widget(MDLabel(text="Sanfter Start (Fade-In)", size_hint_x=0.6))
-        soft_start_switch = MDSwitch()
+        soft_start_switch = IconSwitch(icon_active="check", icon_inactive="close")
         soft_start_box.add_widget(soft_start_switch)
         Clock.schedule_once(lambda dt: setattr(soft_start_switch, 'active', True), 0)
         safety_card.add_widget(soft_start_box)
 
-        safety_card.add_widget(MDLabel(
-            text="⚠ Beginne immer mit niedriger Intensität!\n"
+        safety_card.add_widget(with_icon("alert-outline", MDLabel(
+            text="Beginne immer mit niedriger Intensität!\n"
                  "Erhöhe die Amplitude schrittweise am E-Stim 2B Gerät.",
             font_style="Caption",
-            size_hint_y=None,
-            height=dp(40),
             theme_text_color="Custom",
             text_color=[1.0, 0.7, 0.3, 1],
-        ))
+        ), size_hint_y=None, height=dp(48)))
 
         content.add_widget(safety_card)
 
@@ -160,15 +159,18 @@ class SettingsScreen(MDScreen):
         about_card.add_widget(MDLabel(
             text="E-Stim 2B Sound Generator v1.0.0\n\n"
                  "Erstellt individuelle Audio-Stimulationsmuster\n"
-                 "für das E-Stim 2B Elektrostimulationsgerät.\n\n"
-                 "Linker Kanal → E-Stim Kanal A\n"
-                 "Rechter Kanal → E-Stim Kanal B",
+                 "für das E-Stim 2B Elektrostimulationsgerät.",
             font_style="Body2",
             size_hint_y=None,
-            height=dp(120),
+            height=dp(84),
             theme_text_color="Custom",
             text_color=[0.6, 0.6, 0.6, 1],
         ))
+        for mapping in ("Linker Audioeingang: E-Stim Kanal A", "Rechter Audioeingang: E-Stim Kanal B"):
+            about_card.add_widget(with_icon("arrow-right", MDLabel(
+                text=mapping, font_style="Body2", theme_text_color="Secondary",
+            ), size_hint_y=None, height=dp(28)))
+
         content.add_widget(about_card)
 
         # Spacer

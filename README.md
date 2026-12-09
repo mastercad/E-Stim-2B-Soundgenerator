@@ -31,17 +31,33 @@ Plattformübergreifende Anwendung (Linux & Android) zur Erzeugung individueller 
 - **Bibliothek** — Verwaltung gespeicherter Sessions
   - Laden, Abspielen, Bearbeiten, Löschen
 
+**Automatisch** variiert den Pegelverlauf innerhalb der gewählten Stimmung. Jede Stimmung hat eigene Phrasen, Pulsfolgen und Tonbewegungen. Im Stil **Mix** kommen die Stimmungen in wechselnder Reihenfolge vor. Live-Wiedergabe und WAV-Export teilen sich die Übergänge und Segmenthüllkurven.
+
 ## Audio-Protokoll
 
 Das E-Stim 2B akzeptiert Stereo-Audio-Eingang:
 - **Linker Kanal** → E-Stim Kanal A
 - **Rechter Kanal** → E-Stim Kanal B
 - **Amplitude** steuert die Stimulationsintensität
-- **Frequenzbereich**: ~2 Hz bis ~300 Hz
+- **Audio-Trägerfrequenz** und **Pulsrhythmus** sind getrennte Größen. Der 2B filtert das Stereo-Eingangssignal und erzeugt daraus sein Ausgangssignal.
 
 ## Installation
 
-### Linux
+### Linux x86_64 (portable Version)
+
+Lade `estim2b-linux-x86_64.tar.gz` aus den GitHub Releases herunter und entpacke
+das Archiv in einen beschreibbaren Ordner. Starte die App mit:
+
+```bash
+./estim2b-linux-x86_64/start.sh
+```
+
+Das Paket enthält Python und die Anwendungsabhängigkeiten. Es wird auf
+Ubuntu 22.04 gebaut und benötigt eine Linux-Grafik- und Audioumgebung.
+Gespeicherte Sessions und WAV-Dateien liegen unter `sessions/` im entpackten
+Ordner. Kopiere diesen Ordner bei einem Update in die neue Version.
+
+### Linux (aus dem Quellcode)
 
 ```bash
 # Abhängigkeiten installieren

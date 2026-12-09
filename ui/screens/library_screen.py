@@ -6,6 +6,7 @@ from kivy.clock import Clock
 from kivy.metrics import dp
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
+from ui.widgets.icon_label import with_icon
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
@@ -37,21 +38,19 @@ class SessionListCard(CardBox):
         self._build_ui()
 
     def _build_ui(self):
-        # Info section
-        info = MDBoxLayout(orientation="vertical", size_hint_x=0.6)
-        info.add_widget(MDLabel(
+        is_wav = self.session_info.get("kind") == "wav"
+        info = MDBoxLayout(orientation="vertical")
+        title = MDLabel(
             text=self.session_info.get("name", "Unbenannt"),
-            font_style="Subtitle1",
-            size_hint_y=None, height=dp(25),
-        ))
-        info.add_widget(MDLabel(
-            text=f"⏱ {self.session_info.get('duration', '00:00')} | "
-                 f"{self.session_info.get('segments', 0)} Segmente",
-            font_style="Caption",
-            theme_text_color="Custom",
-            text_color=[0.5, 0.5, 0.5, 1],
-            size_hint_y=None, height=dp(20),
-        ))
+            font_style="Subtitle1", size_hint_y=None, height=dp(25),
+            shorten=True, shorten_from="right",
+        )
+        info.add_widget(title)
+        category = "WAV" if is_wav else f"{self.session_info.get('segments', 0)} Segmente"
+        info.add_widget(with_icon("file-music-outline" if is_wav else "timer-outline", MDLabel(
+            text=f"{self.session_info.get('duration', '00:00')} · {category}",
+            font_style="Caption", theme_text_color="Secondary",
+        ), size_hint_y=None, height=dp(24)))
         desc = self.session_info.get("description", "")
         if desc:
             info.add_widget(MDLabel(
@@ -64,7 +63,7 @@ class SessionListCard(CardBox):
         self.add_widget(info)
 
         # Actions
-        actions = MDBoxLayout(size_hint_x=0.4)
+        actions = MDBoxLayout(size_hint_x=None, width=dp(96 if is_wav else 144))
         play_btn = MDIconButton(
             icon="play-circle",
             on_release=lambda x: self._on_play(self.session_info) if self._on_play else None,
@@ -73,13 +72,14 @@ class SessionListCard(CardBox):
         )
         actions.add_widget(play_btn)
 
-        edit_btn = MDIconButton(
-            icon="pencil",
-            on_release=lambda x: self._on_edit(self.session_info) if self._on_edit else None,
-            theme_icon_color="Custom",
-            icon_color=[0.3, 0.7, 1.0, 1],
-        )
-        actions.add_widget(edit_btn)
+        if not is_wav:
+            edit_btn = MDIconButton(
+                icon="pencil",
+                on_release=lambda x: self._on_edit(self.session_info) if self._on_edit else None,
+                theme_icon_color="Custom",
+                icon_color=[0.3, 0.7, 1.0, 1],
+            )
+            actions.add_widget(edit_btn)
 
         delete_btn = MDIconButton(
             icon="delete",
@@ -163,11 +163,11 @@ class LibraryScreen(MDScreen):
         """Reload and display all saved sessions."""
         self._list.clear_widgets()
 
-        sessions = self._library.list_sessions()
+        sessions = self._library.list_sessions() + self._library.list_wav_files()
 
         if not sessions:
             self._list.add_widget(MDLabel(
-                text="Keine gespeicherten Sessions.\n\n"
+                text="Keine gespeicherten Sessions oder WAV-Dateien.\n\n"
                      "Erstelle Sessions mit dem Generator\n"
                      "oder Auto-Generator.",
                 halign="center",
@@ -191,10 +191,14 @@ class LibraryScreen(MDScreen):
     def _play_session(self, info):
         """Load and play a session."""
         try:
-            session = self._library.load_session(info["filename"])
             player = self.manager.get_screen("player")
-            player.load_and_play(session)
-            self.manager.current = "player"
+            if info.get("kind") == "wav":
+                self.manager.current = "player"
+                player.load_and_play_wav(info)
+            else:
+                session = self._library.load_session(info["filename"])
+                player.load_and_play(session)
+                self.manager.current = "player"
         except Exception as e:
             print(f"Fehler beim Laden: {e}")
 
@@ -211,7 +215,7 @@ class LibraryScreen(MDScreen):
     def _confirm_delete(self, info):
         """Show delete confirmation dialog."""
         dialog = MDDialog(
-            title="Session löschen?",
+            title="WAV-Datei löschen?" if info.get("kind") == "wav" else "Session löschen?",
             text=f"'{info.get('name', 'Unbenannt')}' wirklich löschen?",
             buttons=[
                 MDFlatButton(

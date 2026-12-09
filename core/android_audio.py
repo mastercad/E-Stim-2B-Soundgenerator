@@ -6,6 +6,7 @@ since sounddevice/PortAudio is not available on Android.
 """
 
 import threading
+from time import monotonic, sleep
 import numpy as np
 from typing import Optional, Callable
 
@@ -39,12 +40,16 @@ class AndroidAudioStream:
         blocksize: int = 1024,
         dtype: str = 'float32',
         callback: Optional[Callable] = None,
+        on_error: Optional[Callable] = None,
     ):
         self.samplerate = samplerate
         self.channels = channels
         self.blocksize = blocksize
         self.callback = callback
+        self.on_error = on_error
         self._running = False
+        self._aborting = False
+        self._written_bytes = 0
         self._thread: Optional[threading.Thread] = None
 
         # Android AudioTrack setup
@@ -86,61 +91,77 @@ class AndroidAudioStream:
         """Start the audio stream."""
         if self._running:
             return
-        self._running = True
+        self._aborting = False
+        self._written_bytes = 0
+        silence = bytes(self.blocksize * self.channels * 2)
+        self._write_pcm(silence)
+        self._underruns = self._track.getUnderrunCount()
         self._track.play()
+        self._running = True
         self._thread = threading.Thread(target=self._audio_loop, daemon=True)
         self._thread.start()
 
-    def stop(self):
-        """Stop the audio stream."""
+    def _abort_output(self):
+        self._aborting = True
         self._running = False
+        self._track.pause()
+        self._track.flush()
+
+    def stop(self):
+        """Stop after the final submitted samples have played."""
+        if not self._running:
+            return
+        self._running = False
+        deadline = monotonic() + .5 + self._buffer_size / (2 * self.channels * self.samplerate)
         if self._thread:
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=max(0.0, deadline - monotonic()))
+            if self._thread.is_alive():
+                self._abort_output()
+                raise RuntimeError("AudioTrack hat den letzten Schreibvorgang nicht beendet")
             self._thread = None
-        try:
-            self._track.stop()
-        except Exception:
-            pass
+        frames = self._written_bytes // (2 * self.channels)
+        while not self._aborting and (self._track.getPlaybackHeadPosition() & 0xFFFFFFFF) < frames:
+            if monotonic() >= deadline:
+                self._abort_output()
+                raise RuntimeError("AudioTrack hat die Ausblendung nicht vollständig abgespielt")
+            sleep(.005)
+        self._track.stop()
 
     def close(self):
-        """Close and release resources."""
-        self.stop()
-        try:
-            self._track.release()
-        except Exception:
-            pass
+        """Release resources, discarding queued audio if still running."""
+        if self._running or (self._thread and self._thread.is_alive()):
+            self._abort_output()
+        if self._thread:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+        self._track.release()
+
+    def _write_pcm(self, data):
+        offset = 0
+        while offset < len(data):
+            written = self._track.write(data, offset, len(data) - offset)
+            if written <= 0:
+                raise RuntimeError(f"AudioTrack.write: {written}")
+            offset += written
+            self._written_bytes += written
 
     def _audio_loop(self):
-        """Main audio generation loop running in a background thread."""
-        # Pre-allocate output buffer
-        outdata = np.zeros((self.blocksize, self.channels), dtype=np.float32)
-
-        while self._running:
-            if self.callback:
-                try:
-                    # Call the same callback interface as sounddevice
+        """Write complete stereo blocks and stop if AudioTrack reports a gap."""
+        outdata = np.empty((self.blocksize, self.channels), dtype=np.float32)
+        try:
+            while self._running:
+                if self.callback:
                     self.callback(outdata, self.blocksize, None, None)
-                except Exception as e:
-                    outdata[:] = 0
-                    print(f"Android Audio Callback Fehler: {e}")
-
-                # Convert float32 [-1.0, 1.0] to int16 [-32768, 32767]
-                int_data = (outdata * 32767).astype(np.int16)
-
-                # Interleave if needed (AudioTrack expects interleaved)
-                if self.channels == 2:
-                    # outdata shape: (blocksize, 2) → interleaved: [L, R, L, R, ...]
-                    interleaved = int_data.flatten()
                 else:
-                    interleaved = int_data.flatten()
-
-                # Convert to bytes and write to AudioTrack
-                audio_bytes = interleaved.tobytes()
-                self._track.write(audio_bytes, 0, len(audio_bytes))
-            else:
-                # No callback - output silence
-                import time
-                time.sleep(self.blocksize / self.samplerate)
+                    outdata.fill(0)
+                if self._track.getUnderrunCount() != self._underruns:
+                    raise RuntimeError("AudioTrack meldet einen Pufferaussetzer")
+                if not self._aborting:
+                    self._write_pcm((outdata * 32767).astype("<i2").tobytes())
+        except Exception as error:
+            if not self._aborting and self.on_error:
+                self.on_error(str(error))
+            self._abort_output()
 
 
 def create_audio_stream(
@@ -149,6 +170,7 @@ def create_audio_stream(
     blocksize: int = 1024,
     dtype: str = 'float32',
     callback: Callable = None,
+    on_error: Callable = None,
 ):
     """
     Factory function: creates the appropriate audio stream for the platform.
@@ -162,7 +184,7 @@ def create_audio_stream(
             channels=channels,
             blocksize=blocksize,
             dtype=dtype,
-            callback=callback,
+            callback=callback, on_error=on_error,
         )
         return stream
     else:

@@ -11,22 +11,27 @@ Allows users to:
 from kivy.clock import Clock
 from kivy.metrics import dp
 
+from ui.widgets.action_button import CompactIconButton
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
-from kivymd.uix.button import MDRaisedButton, MDFlatButton, MDIconButton
+from kivymd.uix.button import MDFlatButton, MDIconButton, MDFillRoundFlatButton
+from ui.widgets.icon_label import with_icon
 from ui.widgets.card_container import CardBox
-from kivymd.uix.selectioncontrol import MDSwitch
+from ui.widgets.icon_switch import IconSwitch
 from kivymd.uix.slider import MDSlider
 from kivymd.uix.menu import MDDropdownMenu
 
-import numpy as np
-import os
 
-from core.waveforms import WaveformType, StereoWaveformGenerator
-from core.modulation import Modulator, ModulationParams, ModulationType
+from core.save_names import named_path, suggest_name
+from ui.widgets.save_dialog import ask_save_name
+from core.waveforms import WaveformType
+from core.modulation import ModulationParams, ModulationType, RAMP_MODULATIONS
+from core.patterns import PatternSegment, ChannelConfig
+from core.session import Session
+from core.session_render import SessionRenderer
 from core.audio_engine import AudioEngine
 from core.export import AudioExporter
 from ui.widgets.waveform_display import WaveformDisplay
@@ -35,13 +40,13 @@ from ui.widgets.waveform_display import WaveformDisplay
 class GeneratorScreen(MDScreen):
     """Screen for manually creating waveforms."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, stream_factory=None, **kwargs):
         super().__init__(**kwargs)
         self.name = "generator"
         self._engine = None
-        self._generator = StereoWaveformGenerator(44100)
+        self._stream_factory = stream_factory
         self._exporter = AudioExporter(44100)
-        self._preview_event = None
+        self._audio_status_event = None
         self._preview_pending = None  # Throttled preview update
         self._built = False
 
@@ -77,7 +82,7 @@ class GeneratorScreen(MDScreen):
 
     def on_leave(self):
         if self._engine and self._engine.is_playing:
-            self._engine.stop()
+            self._stop_playback()
 
     def _build_ui(self):
         root = MDBoxLayout(orientation="vertical")
@@ -128,12 +133,13 @@ class GeneratorScreen(MDScreen):
             md_bg_color=[0.12, 0.12, 0.15, 1],
             radius=[dp(8)],
         )
-        preview_card.add_widget(MDLabel(
+        self._preview_label = MDLabel(
             text="Vorschau",
             font_style="Caption",
             size_hint_y=None,
             height=dp(20),
-        ))
+        )
+        preview_card.add_widget(self._preview_label)
         self._waveform_display = WaveformDisplay(
             size_hint_y=None,
             height=dp(140),
@@ -144,14 +150,14 @@ class GeneratorScreen(MDScreen):
         # Link channels toggle
         link_box = MDBoxLayout(
             size_hint_y=None, height=dp(40),
-            spacing=dp(8),
+            spacing=dp(8), padding=[0, 0, dp(24), 0],
         )
         link_box.add_widget(MDLabel(
             text="Kanäle verknüpfen",
             font_style="Body2",
         ))
         from kivy.clock import Clock
-        self._link_switch = MDSwitch()
+        self._link_switch = IconSwitch(icon_active="link", icon_inactive="link-off")
         link_box.add_widget(self._link_switch)
         # Set active after widget is fully built (avoids ids.thumb crash)
         Clock.schedule_once(lambda dt: setattr(self._link_switch, 'active', True), 0)
@@ -186,31 +192,36 @@ class GeneratorScreen(MDScreen):
         dur_card.add_widget(dur_box)
         content.add_widget(dur_card)
 
-        # Action buttons
+        # Keep playback and export available while editing either channel.
         actions = MDBoxLayout(
-            size_hint_y=None, height=dp(50),
-            spacing=dp(12),
+            size_hint_y=None, height=dp(64),
+            padding=dp(12), spacing=dp(8),
+            md_bg_color=[0.12, 0.12, 0.15, 1],
         )
-        self._play_btn = MDRaisedButton(
-            text="▶ Abspielen",
+        self._play_btn = CompactIconButton(
+            text="Abspielen", icon="play", theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
+            size_hint_x=None, padding=[dp(12), 0],
             md_bg_color=[0.2, 0.6, 0.2, 1],
             on_release=self._toggle_play,
         )
         actions.add_widget(self._play_btn)
 
-        export_btn = MDRaisedButton(
-            text="💾 Als WAV speichern",
+        export_btn = CompactIconButton(
+            text="WAV speichern", icon="content-save", theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
+            size_hint_x=None, padding=[dp(12), 0],
             md_bg_color=[0.2, 0.4, 0.8, 1],
             on_release=self._export_wav,
         )
         actions.add_widget(export_btn)
-        content.add_widget(actions)
-
-        # Spacer
-        content.add_widget(MDBoxLayout(size_hint_y=None, height=dp(50)))
-
         scroll.add_widget(content)
         root.add_widget(scroll)
+        self._audio_status = MDLabel(
+            size_hint_y=None, height=0, opacity=0, halign="center",
+            theme_text_color="Custom", text_color=(1, .62, .55, 1),
+            font_style="Body2",
+        )
+        root.add_widget(self._audio_status)
+        root.add_widget(actions)
         self.add_widget(root)
 
     def _build_channel_card(self, label: str, channel_id: str) -> CardBox:
@@ -222,28 +233,27 @@ class GeneratorScreen(MDScreen):
             padding=dp(12),
             spacing=dp(6),
             size_hint_y=None,
-            height=dp(340),
             md_bg_color=[0.15, 0.15, 0.18, 1],
             radius=[dp(8)],
         )
 
-        # Header
-        card.add_widget(MDLabel(
-            text=f"Kanal {label} ({'Links → E-Stim A' if channel_id == 'a' else 'Rechts → E-Stim B'})",
+        card.bind(minimum_height=card.setter("height"))
+        side = "linker" if channel_id == "a" else "rechter"
+        card.add_widget(with_icon("arrow-right", MDLabel(
+            text=f"Kanal {label} ({side} Audioeingang)",
             font_style="Subtitle1",
             theme_text_color="Custom",
             text_color=color,
-            size_hint_y=None,
-            height=dp(30),
-        ))
+        ), size_hint_y=None, height=dp(30)))
 
         # Waveform selector
         wf_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         wf_box.add_widget(MDLabel(text="Wellenform", size_hint_x=0.3, font_style="Body2"))
-        wf_btn = MDRaisedButton(
+        wf_btn = MDFillRoundFlatButton(
             text="Sinus",
             size_hint_x=0.7,
             md_bg_color=[0.2, 0.2, 0.25, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         wf_items = [
             {"text": wf.value.capitalize(), "viewclass": "OneLineListItem",
@@ -293,13 +303,14 @@ class GeneratorScreen(MDScreen):
         # Mod type selector
         mod_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         mod_box.add_widget(MDLabel(text="Typ", size_hint_x=0.3, font_style="Body2"))
-        mod_btn = MDRaisedButton(
+        mod_btn = MDFillRoundFlatButton(
             text="Keine",
             size_hint_x=0.7,
             md_bg_color=[0.2, 0.2, 0.25, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         mod_items = [
-            {"text": mt.value.upper() if mt.value != "none" else "Keine",
+            {"text": self._modulation_name(mt),
              "viewclass": "OneLineListItem",
              "on_release": lambda x=mt, b=mod_btn, c=channel_id: self._set_modulation(x, b, c)}
             for mt in ModulationType
@@ -312,13 +323,16 @@ class GeneratorScreen(MDScreen):
 
         # Mod rate
         mrate_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        mrate_box.add_widget(MDLabel(text="Rate", size_hint_x=0.2, font_style="Caption"))
+        rate_title = MDLabel(text="Rate", size_hint_x=0.2, font_style="Caption")
+        mrate_box.add_widget(rate_title)
         mrate_slider = MDSlider(min=1, max=100, value=10, size_hint_x=0.6)
         mrate_label = MDLabel(text="1.0 Hz", size_hint_x=0.2, font_style="Caption", halign="right")
         mrate_slider.bind(value=lambda inst, val, c=channel_id, l=mrate_label: self._on_mod_rate_change(c, val, l))
         mrate_box.add_widget(mrate_slider)
         mrate_box.add_widget(mrate_label)
         setattr(self, f'_mrate_slider_{channel_id}', mrate_slider)
+        setattr(self, f'_mrate_label_{channel_id}', mrate_label)
+        setattr(self, f'_mrate_title_{channel_id}', rate_title)
         card.add_widget(mrate_box)
 
         # Mod depth
@@ -374,7 +388,8 @@ class GeneratorScreen(MDScreen):
             self._wf_btn_b.text = s['waveform_b'].value.capitalize()
         if hasattr(self, '_mod_btn_b'):
             mt = s['mod_type_b']
-            self._mod_btn_b.text = mt.value.upper() if mt.value != "none" else "Keine"
+            self._mod_btn_b.text = self._modulation_name(mt)
+            self._update_mod_rate_label('b')
 
     def _set_waveform(self, waveform, button, channel):
         button.text = waveform.value.capitalize()
@@ -410,25 +425,51 @@ class GeneratorScreen(MDScreen):
             if self._settings['link_channels']:
                 self._engine.set_amplitude('b', value / 100.0)
 
-    def _set_modulation(self, mod_type, button, channel):
-        button.text = mod_type.value.upper() if mod_type.value != "none" else "Keine"
-        self._settings[f'mod_type_{channel}'] = mod_type
-        if self._settings['link_channels'] and channel == 'a':
-            self._settings['mod_type_b'] = mod_type
-        self._schedule_preview()
+    @staticmethod
+    def _modulation_name(mode):
+        return {
+            ModulationType.NONE: "Keine",
+            ModulationType.RAMP_UP: "Einmal ansteigen",
+            ModulationType.RAMP_DOWN: "Einmal abfallen",
+        }.get(mode, mode.value.upper())
 
-    def _on_mod_rate_change(self, channel, value, label):
-        rate = value / 10.0
-        label.text = f"{rate:.1f} Hz"
-        self._settings[f'mod_rate_{channel}'] = rate
-        if self._settings['link_channels'] and channel == 'a':
-            self._settings['mod_rate_b'] = rate
+    def _update_mod_rate_label(self, channel):
+        rate = self._settings[f'mod_rate_{channel}']
+        ramp = self._settings[f'mod_type_{channel}'] in RAMP_MODULATIONS
+        getattr(self, f'_mrate_title_{channel}').text = "Dauer" if ramp else "Rate"
+        value = f"{1 / rate:.2f} s" if ramp else f"{rate:.1f} Hz"
+        getattr(self, f'_mrate_label_{channel}').text = value.replace(".", ",")
+
+    def _set_modulation(self, mod_type, button, channel):
+        button.text = self._modulation_name(mod_type)
+        self._change_modulation(channel, 'type', mod_type)
+
+    def _on_mod_rate_change(self, channel, value, _label):
+        self._change_modulation(channel, 'rate', value / 10.0)
 
     def _on_mod_depth_change(self, channel, value, label):
         label.text = f"{int(value)}%"
-        self._settings[f'mod_depth_{channel}'] = value / 100.0
-        if self._settings['link_channels'] and channel == 'a':
-            self._settings['mod_depth_b'] = value / 100.0
+        self._change_modulation(channel, 'depth', value / 100.0)
+
+    def _change_modulation(self, channel, parameter, value):
+        updates = {f'mod_{parameter}_{channel}': value}
+        if channel == 'a' and self._settings['link_channels']:
+            updates[f'mod_{parameter}_b'] = value
+        self._settings.update(updates)
+        if f'mod_{parameter}_b' in updates and channel == 'a':
+            if parameter == 'type':
+                self._mod_btn_b.text = self._modulation_name(value)
+            elif parameter == 'rate':
+                self._mrate_slider_b.value = value * 10
+            else:
+                self._mdepth_slider_b.value = value * 100
+            if parameter in ('type', 'rate'):
+                self._update_mod_rate_label('b')
+        if parameter in ('type', 'rate'):
+            self._update_mod_rate_label(channel)
+        if self._engine and self._engine.is_playing:
+            self._engine.live_params.update(**updates)
+        self._schedule_preview()
 
     def _on_duration_change(self, instance, value):
         self._settings['duration'] = value
@@ -449,33 +490,53 @@ class GeneratorScreen(MDScreen):
         """Update the waveform preview display."""
         self._preview_pending = None
         try:
-            s = self._settings
-            preview_samples = 500  # fewer samples – only used for visual display
-            stereo = self._generator.generate_stereo(
-                waveform_a=s['waveform_a'],
-                frequency_a=s['frequency_a'],
-                amplitude_a=s['amplitude_a'],
-                duty_cycle_a=s['duty_cycle_a'],
-                waveform_b=s['waveform_b'] if not s['link_channels'] else s['waveform_a'],
-                frequency_b=s['frequency_b'] if not s['link_channels'] else s['frequency_a'],
-                amplitude_b=s['amplitude_b'] if not s['link_channels'] else s['amplitude_a'],
-                num_samples=preview_samples,
-            )
+            segment = self._current_segment()
+            rates = [
+                mod.rate for mod in (segment.modulation_a, segment.modulation_b)
+                if mod.mod_type != ModulationType.NONE and mod.rate > 0
+            ]
+            span = min(5.0, max(.12, 1.5 / min(rates))) if rates else 500 / 44100
+            segment.duration = span + .02
+            # A visual preview needs fewer samples than the audio output.
+            carrier = max(segment.channel_a.frequency, segment.channel_b.frequency)
+            preview_rate = min(44100, max(2400, round(carrier * 16)))
+            renderer = SessionRenderer(Session(segments=[segment]), preview_rate)
+            stereo = renderer.render(round(.01 * preview_rate), max(2, round(span * preview_rate)))
+            self._preview_label.text = f"Vorschau · {span:.2f} s".replace(".", ",") if rates else "Vorschau"
             self._waveform_display.set_data(stereo[:, 0], stereo[:, 1])
         except Exception as e:
             print(f"Preview-Fehler: {e}")
 
+    def _show_audio_status(self, message):
+        self._audio_status.text = message
+        self._audio_status.opacity = 1 if message else 0
+        self._audio_status.height = dp(44) if message else 0
+
+    def _poll_audio_fault(self, _dt):
+        if self._engine.audio_fault:
+            message = self._engine.audio_fault
+            self._stop_playback()
+            self._show_audio_status(f"Wiedergabe gestoppt\n{message}")
+
+    def _stop_playback(self):
+        if self._audio_status_event is not None:
+            self._audio_status_event.cancel()
+            self._audio_status_event = None
+        self._engine.stop()
+        self._play_btn.text = "Abspielen"
+        self._play_btn.icon = "play"
+        self._play_btn.md_bg_color = [0.2, 0.6, 0.2, 1]
+
     def _toggle_play(self, *args):
         """Toggle audio playback."""
         if self._engine and self._engine.is_playing:
-            self._engine.stop()
-            self._play_btn.text = "▶ Abspielen"
-            self._play_btn.md_bg_color = [0.2, 0.6, 0.2, 1]
+            self._stop_playback()
             return
 
+        self._show_audio_status("")
         try:
             if not self._engine:
-                self._engine = AudioEngine()
+                self._engine = AudioEngine(stream_factory=self._stream_factory)
 
             s = self._settings
             self._engine.live_params.update(
@@ -493,19 +554,22 @@ class GeneratorScreen(MDScreen):
                 mod_rate_b=s['mod_rate_b'] if not s['link_channels'] else s['mod_rate_a'],
                 mod_depth_b=s['mod_depth_b'] if not s['link_channels'] else s['mod_depth_a'],
             )
+            from kivymd.app import MDApp
+            MDApp.get_running_app().stop_other_audio(self._engine)
             self._engine.play_free()
-            self._play_btn.text = "⏹ Stoppen"
+            self._audio_status_event = Clock.schedule_interval(self._poll_audio_fault, .1)
+            self._play_btn.text = "Stoppen"
+            self._play_btn.icon = "stop"
             self._play_btn.md_bg_color = [0.8, 0.2, 0.2, 1]
         except Exception as e:
+            self._show_audio_status("Audioausgabe konnte nicht gestartet werden")
             print(f"Wiedergabe-Fehler: {e}")
 
-    def _export_wav(self, *args):
-        """Export current settings as WAV file."""
-        from core.patterns import PatternSegment, ChannelConfig
-        from core.modulation import ModulationParams
+    def _current_segment(self):
+        """Collect the settings used for preview and export."""
 
         s = self._settings
-        segment = PatternSegment(
+        return PatternSegment(
             name="Generator Export",
             duration=s['duration'],
             channel_a=ChannelConfig(
@@ -531,9 +595,12 @@ class GeneratorScreen(MDScreen):
             ),
         )
 
-        filepath = os.path.join("sessions", f"generator_export_{segment.id}.wav")
-        try:
-            self._exporter.export_segment(segment, filepath)
-            print(f"Exportiert nach: {filepath}")
-        except Exception as e:
-            print(f"Export-Fehler: {e}")
+    def _export_wav(self, *args):
+        """Export current settings as WAV file."""
+        segment = self._current_segment()
+        def write_file(name):
+            path = named_path("sessions", name, ".wav")
+            self._exporter.export_segment(segment, path)
+            return path
+
+        ask_save_name("WAV speichern", suggest_name([segment]), write_file)

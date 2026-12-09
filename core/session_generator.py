@@ -10,18 +10,20 @@ Generates dynamic sessions based on user-defined parameters such as:
 
 import random
 import numpy as np
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import List, Optional, Tuple
 
 from .waveforms import WaveformType
-from .modulation import ModulationType, ModulationParams, EnvelopeADSR
+from .modulation import ModulationType, ModulationParams, EnvelopeADSR, fm_time_offset
 from .patterns import PatternSegment, ChannelConfig, TransitionType
 from .session import Session
+from .session_render import SessionRenderer
 
 
 class IntensityCurve(Enum):
     """Predefined intensity curves for session generation."""
+    AUTOMATIC = "automatic"
     LINEAR_UP = "linear_up"           # Steady increase
     LINEAR_DOWN = "linear_down"       # Steady decrease
     TRIANGLE = "triangle"             # Up then down
@@ -40,6 +42,44 @@ class SessionStyle(Enum):
     TEASING = "teasing"               # Variable, unpredictable
     MEDITATION = "meditation"         # Steady, monotone
     ADVENTURE = "adventure"           # Diverse patterns
+    MIX = "mix"                       # Alternate distinct motifs
+
+
+    @property
+    def allows_pause_segments(self):
+        return self not in (SessionStyle.RELAXATION, SessionStyle.MEDITATION)
+
+
+_CONTOURS = {
+    # Slow gain landmarks within a phase. The style controls the shape and contrast.
+    SessionStyle.RELAXATION: ((.82, 1, .84), (.88, .78, 1, .9)),
+    SessionStyle.RHYTHMIC: ((.66, 1, .72, .94, .64), (.74, .94, .6, .84, 1, .7)),
+    SessionStyle.INTENSE: ((.64, .92, .74, 1, .68), (.76, 1, .61, .93, .76)),
+    SessionStyle.TEASING: ((.58, .92, .55, 1, .63), (.9, .56, .76, 1, .58, .82)),
+    SessionStyle.MEDITATION: ((.9, 1, .92), (.93, .88, .96, 1)),
+    SessionStyle.ADVENTURE: ((.76, 1, .63, .95, .7), (.63, .82, .64, 1, .76, .9)),
+}
+
+_STYLE_PULSES = {
+    SessionStyle.RELAXATION: ("flow", "", "slow"),
+    SessionStyle.MEDITATION: ("slow", "", ""),
+    SessionStyle.RHYTHMIC: ("double", "reply", "syncopated"),
+    SessionStyle.INTENSE: ("syncopated", "double", ""),
+    SessionStyle.TEASING: ("reply", "rests", "flow"),
+    SessionStyle.ADVENTURE: ("reply", "syncopated", "rests", "double"),
+}
+
+# Probability of isolated channel passages and approximate time per turn.
+_CHANNEL_TURNS = {
+    SessionStyle.MEDITATION: (.25, 7.0),
+    SessionStyle.RELAXATION: (.35, 5.0),
+    SessionStyle.RHYTHMIC: (.65, 2.5),
+    SessionStyle.INTENSE: (.65, 2.0),
+    SessionStyle.TEASING: (.75, 3.0),
+    SessionStyle.ADVENTURE: (.65, 3.0),
+}
+
+_DEFAULT_CARRIER_RANGE = (200.0, 800.0)
 
 
 # ── Style profiles: strict parameter constraints per session style ────
@@ -61,7 +101,7 @@ class SessionStyle(Enum):
 _STYLE_PROFILES = {
     SessionStyle.RELAXATION: {
         # Smooth carrier, moderate frequency, slow gentle AM
-        'waveforms': [WaveformType.SINE, WaveformType.TRIANGLE, WaveformType.PULSE],
+        'waveforms': [WaveformType.SINE, WaveformType.TRIANGLE],
         'freq_range': (200.0, 500.0),
         'preferred_frequencies': [250, 300, 350, 400],
         'modulations': [ModulationType.TREMOLO, ModulationType.WAVE, ModulationType.AM],
@@ -80,7 +120,8 @@ _STYLE_PROFILES = {
         'waveforms': [WaveformType.SQUARE, WaveformType.PULSE, WaveformType.SINE],
         'freq_range': (300.0, 700.0),
         'preferred_frequencies': [350, 440, 500, 600],
-        'modulations': [ModulationType.AM, ModulationType.TREMOLO, ModulationType.WAVE],
+        'modulations': [ModulationType.AM, ModulationType.TREMOLO, ModulationType.WAVE,
+                        ModulationType.GROUPED],
         'mod_rate_range': (1.0, 6.0),
         'mod_depth_range': (0.4, 0.8),
         'modulation_probability': 0.90,
@@ -174,7 +215,7 @@ class GeneratorConfig:
 
     # Style and curve
     style: SessionStyle = SessionStyle.RHYTHMIC
-    intensity_curve: IntensityCurve = IntensityCurve.PLATEAU
+    intensity_curve: IntensityCurve = IntensityCurve.AUTOMATIC
 
     # Intensity range
     min_intensity: float = 0.2        # Minimum amplitude [0.0, 1.0]
@@ -182,7 +223,7 @@ class GeneratorConfig:
 
     # Frequency preferences (carrier frequency for E-Stim)
     preferred_frequencies: List[float] = field(default_factory=lambda: [300, 400, 500, 600, 800])
-    freq_range: Tuple[float, float] = (200.0, 800.0)
+    freq_range: Tuple[float, float] = _DEFAULT_CARRIER_RANGE
 
     # Waveform preferences
     allowed_waveforms: List[WaveformType] = field(default_factory=lambda: [
@@ -207,6 +248,7 @@ class GeneratorConfig:
     # Envelope
     use_envelopes: bool = True
     envelope_probability: float = 0.4
+    allow_pauses: bool = True
 
 
 class SessionGenerator:
@@ -230,6 +272,8 @@ class SessionGenerator:
 
         session = Session(
             name=cfg.session_name,
+            smooth_handoffs=True,
+            allow_pulse_rests=False,
             description=f"Auto-generiert | Stil: {cfg.style.value} | "
                        f"Kurve: {cfg.intensity_curve.value}",
         )
@@ -245,19 +289,54 @@ class SessionGenerator:
 
         # Generate each segment (pass previous for smooth transitions)
         prev_segment = None
+        prev_style = None
+        remaining_styles = []
+        exchange_phase = random.randrange(num_phases)
         for i in range(num_phases):
+            if cfg.style == SessionStyle.MIX:
+                if not remaining_styles:
+                    remaining_styles = list(_CONTOURS)
+                    random.shuffle(remaining_styles)
+                    if remaining_styles[-1] == prev_style:
+                        remaining_styles[-1], remaining_styles[0] = remaining_styles[0], remaining_styles[-1]
+                style = remaining_styles.pop()
+                phase_config = replace(cfg, style=style)
+            else:
+                style, phase_config = cfg.style, cfg
+            gentle = not style.allows_pause_segments
+            floor = cfg.max_intensity * (.22 if gentle else .12)
             segment = self._generate_segment(
-                cfg=cfg,
+                cfg=phase_config,
                 index=i,
                 total_phases=num_phases,
-                intensity=intensities[i],
+                intensity=max(floor, intensities[i]),
                 duration=durations[i],
-                prev_segment=prev_segment,
+                prev_segment=prev_segment if prev_style == style else None,
             )
+            segment.channel_sequence = self._channel_sequence(style, durations[i], i == exchange_phase)
+            if gentle:
+                segment.channel_floor = .60
             session.add_segment(segment)
-            prev_segment = segment
+            prev_segment, prev_style = segment, style
 
+        if cfg.allow_pauses and cfg.style.allows_pause_segments:
+            insert_pause_segments(session, random)
+        plan_generated_transitions(session)
         return session
+
+    @staticmethod
+    def _channel_sequence(style, duration, include_both_modes):
+        probability, seconds_per_turn = _CHANNEL_TURNS[style]
+        if not include_both_modes and random.random() >= probability:
+            return []
+        turns = max(2, round(duration / (seconds_per_turn * random.uniform(.8, 1.25))))
+        first, second = random.sample(("a", "b"), 2)
+        sequence = [first, second] * (turns // 2)
+        if turns % 2:
+            sequence.append(first)
+        if include_both_modes or random.random() < .4:
+            sequence.insert(random.randrange(len(sequence) + 1), "stereo")
+        return sequence
 
     def _auto_num_phases(self, cfg: GeneratorConfig) -> int:
         """Determine optimal number of phases based on duration and style."""
@@ -268,6 +347,7 @@ class SessionGenerator:
             SessionStyle.TEASING: 12.0,
             SessionStyle.MEDITATION: 45.0,
             SessionStyle.ADVENTURE: 18.0,
+            SessionStyle.MIX: 10.0,
         }
         duration = base_phase_duration.get(cfg.style, 20.0)
         num = max(3, int(cfg.total_duration / duration))
@@ -280,6 +360,21 @@ class SessionGenerator:
     def _generate_intensity_curve(self, cfg: GeneratorConfig, num_phases: int) -> List[float]:
         """Generate intensity values for each phase based on the selected curve."""
         t = np.linspace(0, 1, num_phases)
+        if cfg.intensity_curve == IntensityCurve.AUTOMATIC:
+            contrast = {
+                SessionStyle.MEDITATION: .16, SessionStyle.RELAXATION: .28,
+                SessionStyle.RHYTHMIC: .5, SessionStyle.INTENSE: .55,
+                SessionStyle.TEASING: .6, SessionStyle.ADVENTURE: .56, SessionStyle.MIX: .65,
+            }[cfg.style]
+            landmarks = np.linspace(0, 1, max(3, (num_phases + 1) // 2))
+            values = np.array([-.65 if i % 2 == 0 else .7 for i in range(len(landmarks))])
+            values += np.random.uniform(-.25, .25, len(values)) * cfg.randomness
+            positions = t * (len(landmarks) - 1)
+            left = np.minimum(positions.astype(int), len(landmarks) - 2)
+            blend = positions - left
+            blend = blend * blend * (3 - 2 * blend)
+            raw = .58 + contrast * (values[left] * (1 - blend) + values[left + 1] * blend)
+            return (cfg.min_intensity + raw * (cfg.max_intensity - cfg.min_intensity)).tolist()
 
         curves = {
             IntensityCurve.LINEAR_UP: t,
@@ -296,8 +391,10 @@ class SessionGenerator:
 
         # Add randomness
         if cfg.randomness > 0:
-            noise = np.random.uniform(-cfg.randomness * 0.3, cfg.randomness * 0.3, num_phases)
-            raw = np.clip(raw + noise, 0, 1)
+            variation = np.random.uniform(-cfg.randomness * 0.3, cfg.randomness * 0.3, num_phases)
+            for index in range(1, num_phases):
+                variation[index] = 0.65 * variation[index - 1] + 0.35 * variation[index]
+            raw = np.clip(raw + variation, 0, 1)
 
         # Scale to min/max intensity range
         intensities = cfg.min_intensity + raw * (cfg.max_intensity - cfg.min_intensity)
@@ -366,7 +463,9 @@ class SessionGenerator:
         durations = []
         for i in range(num_phases):
             variation = 1.0 + random.uniform(-cfg.randomness * 0.5, cfg.randomness * 0.5)
-            d = base_duration * variation
+            phrase_lengths = (1.15, .81, 1.31, .73)
+            contrast = .45 if cfg.style in (SessionStyle.MEDITATION, SessionStyle.RELAXATION) else 1.0
+            d = base_duration * variation * (1 + contrast * (phrase_lengths[i % 4] - 1))
             # For longer sessions: allow wider duration range (5s–90s) for variety
             if cfg.total_duration > 600:
                 # Occasionally produce short bursts or long sustained segments
@@ -382,13 +481,24 @@ class SessionGenerator:
         durations = [d * scale for d in durations]
 
         # Ensure minimum segment duration of 3 seconds
-        durations = [max(3.0, d) for d in durations]
+        floor = min(3.0, base_duration)
+        excess = sum(max(0.0, d - floor) for d in durations)
+        if excess:
+            remaining = cfg.total_duration - floor * num_phases
+            return [floor + max(0.0, d - floor) * remaining / excess for d in durations]
 
         return durations
 
     def _get_profile(self, cfg: GeneratorConfig) -> dict:
         """Get the style profile for the current session style."""
-        return _STYLE_PROFILES.get(cfg.style, _STYLE_PROFILES[SessionStyle.RHYTHMIC])
+        profile = _STYLE_PROFILES.get(cfg.style, _STYLE_PROFILES[SessionStyle.RHYTHMIC])
+        requested_lo, requested_hi = sorted(cfg.freq_range)
+        style_lo, style_hi = profile['freq_range']
+        lo, hi = max(requested_lo, style_lo), min(requested_hi, style_hi)
+        if lo > hi:
+            lo, hi = requested_lo, requested_hi
+        return {**profile, 'freq_range': (lo, hi),
+                'preferred_frequencies': [f for f in profile['preferred_frequencies'] if lo <= f <= hi]}
 
     def _generate_segment(
         self,
@@ -422,6 +532,11 @@ class SessionGenerator:
             waveform_b = waveform_a
         else:
             waveform_b = self._select_waveform(profile, prev_segment, 'b')
+
+        if waveform_a == WaveformType.BURST:
+            waveform_a = WaveformType.SINE
+        if waveform_b == WaveformType.BURST:
+            waveform_b = WaveformType.SINE
 
         # ── Carrier frequency (gradual drift, high range) ──
         freq_a = self._select_frequency(profile, intensity, prev_segment, 'a', cfg.randomness)
@@ -473,7 +588,29 @@ class SessionGenerator:
             # Significant L/R amplitude difference (like BT / Heaven and Hell)
             amp_b = intensity * random.uniform(0.5, 1.0)
 
-        # ── Envelope ──
+        # Give each mood phrasing at two time scales: its usual modulation
+        # and a slower contour that can evolve even over a sustained carrier.
+        contour = list(_CONTOURS[cfg.style][index % len(_CONTOURS[cfg.style])])
+        pulse_choices = _STYLE_PULSES[cfg.style]
+        pulse_pattern = pulse_choices[index % len(pulse_choices)]
+        if cfg.style == SessionStyle.RHYTHMIC and prev_segment is None:
+            pulse_pattern = "double"
+            rate_lo, rate_hi = profile['mod_rate_range']
+            mod_a = ModulationParams(ModulationType.GROUPED, random.uniform(rate_lo, rate_hi), mod_a.depth)
+        elif pulse_pattern and mod_a.mod_type == ModulationType.NONE:
+            rate_lo, rate_hi = profile['mod_rate_range']
+            mod_a.rate = random.uniform(rate_lo, rate_hi)
+
+        sign = 1 if index % 2 == 0 else -1
+        lo, hi = profile['freq_range']
+        glide = profile['max_freq_drift']
+        end_a = float(np.clip(freq_a * (1 + sign * glide), lo, hi))
+        end_b = float(np.clip(freq_b * (1 + sign * glide * .7), lo, hi))
+        if end_a == freq_a:
+            end_a = float(np.clip(freq_a * (1 - sign * glide), lo, hi))
+        if end_b == freq_b:
+            end_b = float(np.clip(freq_b * (1 - sign * glide * .7), lo, hi))
+
         use_envelope = cfg.use_envelopes and random.random() < cfg.envelope_probability
         envelope = (self._generate_envelope(cfg, duration, intensity)
                     if use_envelope else EnvelopeADSR())
@@ -495,16 +632,20 @@ class SessionGenerator:
                 frequency=freq_a,
                 amplitude=amp_a,
                 duty_cycle=duty_a,
+                end_frequency=end_a,
             ),
             channel_b=ChannelConfig(
                 waveform=waveform_b,
                 frequency=freq_b,
                 amplitude=amp_b,
                 duty_cycle=duty_b,
+                end_frequency=end_b,
             ),
             modulation_a=mod_a,
             modulation_b=mod_b,
             use_envelope=use_envelope,
+            gain_contour=contour,
+            pulse_pattern=pulse_pattern,
             envelope=envelope,
             transition=transition,
             transition_duration=min(transition_dur, duration * 0.3),
@@ -586,7 +727,7 @@ class SessionGenerator:
         if prev_segment is not None:
             prev_mod = (prev_segment.modulation_a if channel == 'a'
                         else prev_segment.modulation_b)
-            if prev_mod.mod_type in allowed and random.random() > 0.3:
+            if prev_mod.mod_type in allowed and random.random() < 0.35:
                 new_rate = prev_mod.rate * random.uniform(0.85, 1.15)
                 new_depth = prev_mod.depth * random.uniform(0.85, 1.15)
                 return ModulationParams(
@@ -595,6 +736,8 @@ class SessionGenerator:
                     depth=float(np.clip(new_depth, depth_lo, depth_hi)),
                 )
 
+        if prev_segment is not None and len(allowed) > 1:
+            allowed = [mode for mode in allowed if mode != prev_mod.mod_type]
         mod_type = random.choice(allowed)
         rate = random.uniform(rate_lo, rate_hi)
         # Higher intensity → deeper modulation for more pronounced effect
@@ -605,10 +748,11 @@ class SessionGenerator:
 
     def _generate_envelope(self, cfg: GeneratorConfig, duration: float, intensity: float) -> EnvelopeADSR:
         """Generate an ADSR envelope for a segment."""
-        attack = random.uniform(0.05, min(0.5, duration * 0.15))
-        decay = random.uniform(0.05, min(0.3, duration * 0.1))
+        # Stretch the contour with the phase so long segments keep evolving.
+        attack = duration * random.uniform(0.12, 0.26)
+        decay = duration * random.uniform(0.22, 0.42)
         sustain = 0.5 + 0.4 * intensity
-        release = random.uniform(0.1, min(0.5, duration * 0.15))
+        release = duration * random.uniform(0.05, 0.12)
         return EnvelopeADSR(attack=attack, decay=decay, sustain=sustain, release=release)
 
     def _get_phase_name(self, index: int, total: int, style: SessionStyle) -> str:
@@ -656,20 +800,88 @@ class SessionGenerator:
         return f"{base_name} ({index + 1}/{total})"
 
 
+def insert_pause_segments(session, rng):
+    """Use a small part of an occasional phrase's duration for a separate pause."""
+    next_pause = rng.randint(6, 10)
+    timeline = []
+    for index, segment in enumerate(session.segments, 1):
+        timeline.append(segment)
+        if index == next_pause and index < len(session.segments):
+            duration = min(segment.duration * .15, rng.uniform(.45, .95))
+            segment.duration -= duration
+            timeline.append(PatternSegment(name="Pause", duration=duration, is_pause=True))
+            next_pause += rng.randint(6, 10)
+    session.segments = timeline
+
+
+def plan_generated_transitions(session):
+    """Add phase-aligned overlaps to an existing sequence of non-overlapping durations."""
+    fundamental_phase = {WaveformType.TRIANGLE: -np.pi / 2, WaveformType.SAWTOOTH: np.pi}
+    for previous, following in zip(session.segments, session.segments[1:]):
+        if previous.is_pause or following.is_pause or previous.transition != TransitionType.CROSSFADE:
+            continue
+        channels = (
+            (previous.channel_a, following.channel_a, previous.modulation_a),
+            (previous.channel_b, following.channel_b, previous.modulation_b),
+        )
+        # A long overlap between separate carriers can beat or cancel.
+        # Match their phase at the first shared sample and limit the join
+        # when the two carrier frequencies are far apart.
+        difference = max(abs((old.end_frequency or old.frequency) - new.frequency)
+                         for old, new, _ in channels)
+        join = min(.018, .35 / max(1.0, difference))
+        overlap = min(join, previous.duration / 2, following.duration / 2)
+        previous.transition_duration = overlap
+        previous.duration += overlap
+        if previous.use_envelope:
+            previous.envelope.release += overlap
+        join_sample = int(previous.duration * session.sample_rate) - round(overlap * session.sample_rate)
+        start = join_sample / session.sample_rate
+        for old, new, modulation in channels:
+            carrier_time = start
+            if modulation.mod_type == ModulationType.FM:
+                carrier_time += fm_time_offset(start, modulation.rate, modulation.depth)
+            end = old.end_frequency if old.end_frequency is not None else old.frequency
+            cycles = old.frequency * carrier_time + .5 * (end - old.frequency) * carrier_time ** 2 / previous.duration
+            shape_offset = fundamental_phase.get(new.waveform, 0) - fundamental_phase.get(old.waveform, 0)
+            new.phase_offset = float((old.phase_offset + 2 * np.pi * cycles + shape_offset) % (2 * np.pi))
+
+
+def copy_with_continuous_phrases(source, name):
+    """Keep the original phrase timing while updating previously generated joins."""
+    session = Session.from_dict(source.to_dict())
+    session.id = Session().id
+    session.name = name
+    session.description += " | Pausen als eigene Segmente"
+    session.smooth_handoffs = True
+    session.allow_pulse_rests = False
+    renderer = SessionRenderer(source, source.sample_rate)
+    ends = renderer.starts[1:] + [renderer.sample_count]
+    for window, end in zip(renderer.windows, ends):
+        segment = session.segments[window.index]
+        duration = (end - window.start) / source.sample_rate
+        if segment.use_envelope:
+            segment.envelope.release = max(0.0, segment.envelope.release - (segment.duration - duration))
+        segment.duration = duration
+    insert_pause_segments(session, random.Random(source.id))
+    plan_generated_transitions(session)
+    return session
+
+
 def quick_generate(
     duration_minutes: float = 5.0,
     style: str = "rhythmic",
     intensity: str = "medium",
-    curve: str = "plateau",
+    curve: str = "automatic",
 ) -> Session:
     """
     Quick session generation with simple parameters.
 
     Args:
         duration_minutes: Session duration in minutes
-        style: One of: relaxation, rhythmic, intense, teasing, meditation, adventure
+        style: One of: relaxation, rhythmic, intense, teasing, meditation, adventure, mix
         intensity: One of: low, medium, high
-        curve: One of: linear_up, linear_down, triangle, wave, plateau, random, escalation, tease
+        curve: One of: automatic, linear_up, linear_down, triangle, wave, plateau, random, escalation, tease
 
     Returns:
         Generated Session object

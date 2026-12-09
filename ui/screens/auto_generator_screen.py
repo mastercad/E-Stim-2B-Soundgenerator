@@ -10,12 +10,14 @@ Allows users to:
 
 from kivy.metrics import dp
 
+from ui.widgets.action_button import CompactIconButton
+from ui.widgets.icon_switch import IconSwitch
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
-from kivymd.uix.button import MDRaisedButton, MDIconButton
+from kivymd.uix.button import MDIconButton, MDFillRoundFlatButton
 from ui.widgets.card_container import CardBox
 from kivymd.uix.slider import MDSlider
 from kivymd.uix.menu import MDDropdownMenu
@@ -26,7 +28,41 @@ from core.waveforms import WaveformType
 from core.session_generator import (
     SessionGenerator, GeneratorConfig, SessionStyle, IntensityCurve
 )
-from core.session import SessionLibrary
+from core.session import Session, SessionLibrary
+from core.save_names import named_path, suggest_name
+from ui.widgets.save_dialog import ask_save_name
+
+
+_STYLE_LABELS = {
+    SessionStyle.RELAXATION: "Entspannung",
+    SessionStyle.RHYTHMIC: "Rhythmisch",
+    SessionStyle.INTENSE: "Intensiv",
+    SessionStyle.TEASING: "Spielerisch",
+    SessionStyle.MEDITATION: "Meditation",
+    SessionStyle.ADVENTURE: "Abenteuer",
+    SessionStyle.MIX: "Mix",
+}
+
+_WAVEFORM_LABELS = {
+    WaveformType.SINE: "Sinus",
+    WaveformType.SQUARE: "Rechteck",
+    WaveformType.TRIANGLE: "Dreieck",
+    WaveformType.SAWTOOTH: "Sägezahn",
+    WaveformType.PULSE: "Puls",
+    WaveformType.NOISE: "Rauschen",
+    WaveformType.CHIRP: "Gleitton",
+    WaveformType.BURST: "Impulsfolge",
+}
+
+
+_PATTERN_DESCRIPTIONS = {
+    "slow": "Langsame, sanfte Pulse",
+    "flow": "Fließende Wellen",
+    "double": "Kurze und lange Pulse",
+    "reply": "Versetzte Pulse",
+    "syncopated": "Wechselnde Akzente",
+    "rests": "Pulse mit klaren Pausen",
+}
 
 
 class AutoGeneratorScreen(MDScreen):
@@ -78,7 +114,7 @@ class AutoGeneratorScreen(MDScreen):
         root.add_widget(toolbar)
 
         # Scrollable content
-        scroll = SliderFriendlyScrollView()
+        self._scroll = SliderFriendlyScrollView()
         content = MDBoxLayout(
             orientation="vertical",
             padding=dp(12),
@@ -92,13 +128,13 @@ class AutoGeneratorScreen(MDScreen):
 
         style_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         style_box.add_widget(MDLabel(text="Stil", size_hint_x=0.3))
-        self._style_btn = MDRaisedButton(
+        self._style_btn = MDFillRoundFlatButton(
             text="Rhythmisch",
             size_hint_x=0.7,
             md_bg_color=[0.2, 0.2, 0.25, 1],
         )
         style_items = [
-            {"text": s.value.capitalize(), "viewclass": "OneLineListItem",
+            {"text": _STYLE_LABELS[s], "viewclass": "OneLineListItem",
              "on_release": lambda x=s: self._set_style(x)}
             for s in SessionStyle
         ]
@@ -109,14 +145,14 @@ class AutoGeneratorScreen(MDScreen):
 
         # Intensity curve
         curve_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        curve_box.add_widget(MDLabel(text="Intensitätskurve", size_hint_x=0.3))
-        self._curve_btn = MDRaisedButton(
-            text="Plateau",
+        curve_box.add_widget(MDLabel(text="Pegelverlauf", size_hint_x=0.3))
+        self._curve_btn = MDFillRoundFlatButton(
+            text="Automatisch",
             size_hint_x=0.7,
             md_bg_color=[0.2, 0.2, 0.25, 1],
         )
         curve_items = [
-            {"text": c.value.replace("_", " ").capitalize(), "viewclass": "OneLineListItem",
+            {"text": self._curve_label(c), "viewclass": "OneLineListItem",
              "on_release": lambda x=c: self._set_curve(x)}
             for c in IntensityCurve
         ]
@@ -125,6 +161,15 @@ class AutoGeneratorScreen(MDScreen):
         curve_box.add_widget(self._curve_btn)
         style_card.add_widget(curve_box)
 
+        pause_row = MDBoxLayout(
+            size_hint_y=None, height=dp(42), padding=[0, 0, dp(24), 0],
+        )
+        pause_row.add_widget(MDLabel(text="Pausensegmente einfügen"))
+        self._pause_switch = IconSwitch(icon_active="check", icon_inactive="close")
+        self._pause_switch.bind(active=self._set_pause_segments)
+        self._update_pause_switch()
+        pause_row.add_widget(self._pause_switch)
+        style_card.add_widget(pause_row)
         content.add_widget(style_card)
 
         # ─── Duration & Intensity ─────────────────────────
@@ -132,7 +177,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Duration
         dur_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        dur_box.add_widget(MDLabel(text="Dauer", size_hint_x=0.2))
+        dur_box.add_widget(MDLabel(text="Dauer", font_style="Body2", size_hint_x=None, width=dp(116)))
         self._dur_slider = MDSlider(min=1, max=120, value=5, size_hint_x=0.6)
         self._dur_label = MDLabel(text="5 Min", size_hint_x=0.2, halign="right", font_style="Caption")
         self._dur_slider.bind(value=self._on_dur_change)
@@ -142,7 +187,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Min intensity
         min_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        min_box.add_widget(MDLabel(text="Min. Intensität", size_hint_x=0.3))
+        min_box.add_widget(MDLabel(text="Min. Intensität", font_style="Body2", size_hint_x=None, width=dp(116)))
         self._min_slider = MDSlider(min=0, max=100, value=20, size_hint_x=0.5)
         self._min_label = MDLabel(text="20%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._min_slider.bind(value=lambda i, v: self._on_intensity_change('min', v))
@@ -152,7 +197,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Max intensity
         max_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        max_box.add_widget(MDLabel(text="Max. Intensität", size_hint_x=0.3))
+        max_box.add_widget(MDLabel(text="Max. Intensität", font_style="Body2", size_hint_x=None, width=dp(116)))
         self._max_slider = MDSlider(min=0, max=100, value=90, size_hint_x=0.5)
         self._max_label = MDLabel(text="90%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._max_slider.bind(value=lambda i, v: self._on_intensity_change('max', v))
@@ -162,7 +207,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Randomness
         rand_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        rand_box.add_widget(MDLabel(text="Zufälligkeit", size_hint_x=0.2))
+        rand_box.add_widget(MDLabel(text="Zufälligkeit", font_style="Body2", size_hint_x=None, width=dp(116)))
         self._rand_slider = MDSlider(min=0, max=100, value=30, size_hint_x=0.6)
         self._rand_label = MDLabel(text="30%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._rand_slider.bind(value=self._on_rand_change)
@@ -172,7 +217,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Channel symmetry
         sym_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        sym_box.add_widget(MDLabel(text="Kanal-Symmetrie", size_hint_x=0.3))
+        sym_box.add_widget(MDLabel(text="Kanal-Symmetrie", font_style="Body2", size_hint_x=None, width=dp(116)))
         self._sym_slider = MDSlider(min=0, max=100, value=40, size_hint_x=0.5)
         self._sym_label = MDLabel(text="40%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._sym_slider.bind(value=self._on_sym_change)
@@ -183,11 +228,11 @@ class AutoGeneratorScreen(MDScreen):
         content.add_widget(params_card)
 
         # ─── Frequency Range ─────────────────────────────
-        freq_card = self._build_section("Frequenz-Bereich")
+        freq_card = self._build_section("Grenzen der Audio-Trägerfrequenz")
 
         fmin_box = MDBoxLayout(size_hint_y=None, height=dp(50))
         fmin_box.add_widget(MDLabel(text="Min Hz", size_hint_x=0.2))
-        self._fmin_slider = MDSlider(min=50, max=500, value=200, size_hint_x=0.6)
+        self._fmin_slider = MDSlider(min=25, max=5500, step=1, value=200, size_hint_x=0.6)
         self._fmin_label = MDLabel(text="200 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._fmin_slider.bind(value=lambda i, v: self._on_freq_range('min', v))
         fmin_box.add_widget(self._fmin_slider)
@@ -196,7 +241,7 @@ class AutoGeneratorScreen(MDScreen):
 
         fmax_box = MDBoxLayout(size_hint_y=None, height=dp(50))
         fmax_box.add_widget(MDLabel(text="Max Hz", size_hint_x=0.2))
-        self._fmax_slider = MDSlider(min=200, max=1000, value=800, size_hint_x=0.6)
+        self._fmax_slider = MDSlider(min=25, max=5500, step=1, value=800, size_hint_x=0.6)
         self._fmax_label = MDLabel(text="800 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._fmax_slider.bind(value=lambda i, v: self._on_freq_range('max', v))
         fmax_box.add_widget(self._fmax_slider)
@@ -205,67 +250,44 @@ class AutoGeneratorScreen(MDScreen):
 
         content.add_widget(freq_card)
 
-        # ─── Generate Button ─────────────────────────────
-        gen_box = MDBoxLayout(
-            size_hint_y=None, height=dp(60),
-            spacing=dp(12),
-            padding=[0, dp(8)],
-        )
-        self._gen_btn = MDRaisedButton(
-            text="🎲 Session generieren",
-            md_bg_color=[0.3, 0.6, 0.3, 1],
-            font_size=dp(16),
-            size_hint_x=0.5,
-            on_release=self._generate,
-        )
-        gen_box.add_widget(self._gen_btn)
-
-        self._save_btn = MDRaisedButton(
-            text="💾 Speichern",
-            md_bg_color=[0.2, 0.4, 0.8, 1],
-            font_size=dp(16),
-            size_hint_x=0.25,
-            on_release=self._save,
-            disabled=True,
-        )
-        gen_box.add_widget(self._save_btn)
-
-        self._play_btn = MDRaisedButton(
-            text="▶ Abspielen",
-            md_bg_color=[0.5, 0.3, 0.6, 1],
-            font_size=dp(16),
-            size_hint_x=0.25,
-            on_release=self._play,
-            disabled=True,
-        )
-        gen_box.add_widget(self._play_btn)
-
-        content.add_widget(gen_box)
-
-        # ─── Result Info ─────────────────────────────────
-        self._result_card = CardBox(
-            orientation="vertical",
-            padding=dp(12),
-            size_hint_y=None,
-            height=dp(200),
-            md_bg_color=[0.12, 0.15, 0.12, 1],
-            radius=[dp(8)],
-        )
-        self._result_label = MDLabel(
-            text="Noch keine Session generiert.\n\nKonfiguriere die Parameter oben und drücke 'Session generieren'.",
-            font_style="Body2",
-            theme_text_color="Custom",
-            text_color=[0.6, 0.6, 0.6, 1],
-        )
-        self._result_card.add_widget(self._result_label)
+        self._result_card = self._build_section("Vorschau")
+        self._result_card.opacity = 0
+        self._result_card.height = 0
+        self._result_card.clear_widgets()
         content.add_widget(self._result_card)
 
-        # Spacer
-        content.add_widget(MDBoxLayout(size_hint_y=None, height=dp(50)))
-
-        scroll.add_widget(content)
-        root.add_widget(scroll)
+        self._scroll.add_widget(content)
+        root.add_widget(self._scroll)
+        root.add_widget(self._build_actions())
         self.add_widget(root)
+
+    def _build_actions(self):
+        actions = MDBoxLayout(
+            size_hint_y=None, height=dp(64), padding=[dp(12), dp(12)],
+            spacing=dp(8), md_bg_color=[0.12, 0.12, 0.15, 1],
+        )
+        self._gen_btn = CompactIconButton(
+            text="Generieren", icon="dice-multiple",
+            theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
+            padding=[dp(10), 0],
+            on_release=self._generate,
+        )
+        self._save_btn = CompactIconButton(
+            text="Speichern", icon="content-save", md_bg_color=[0.21, 0.23, 0.28, 1],
+            theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
+            padding=[dp(10), 0],
+            on_release=self._save, disabled=True,
+        )
+        self._play_btn = CompactIconButton(
+            text="Abspielen", icon="play", md_bg_color=[0.21, 0.23, 0.28, 1],
+            theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
+            padding=[dp(10), 0],
+            on_release=self._play, disabled=True,
+        )
+        actions.add_widget(self._gen_btn)
+        actions.add_widget(self._save_btn)
+        actions.add_widget(self._play_btn)
+        return actions
 
     def _build_section(self, title: str) -> CardBox:
         """Build a section card with title."""
@@ -292,12 +314,36 @@ class AutoGeneratorScreen(MDScreen):
 
     def _set_style(self, style):
         self._config.style = style
-        self._style_btn.text = style.value.capitalize()
+        self._style_btn.text = _STYLE_LABELS[style]
+        self._update_pause_switch()
         self._style_menu.dismiss()
+
+    def _set_pause_segments(self, _switch, enabled):
+        if self._config.style.allows_pause_segments:
+            self._config.allow_pauses = enabled
+
+    def _update_pause_switch(self):
+        allowed = self._config.style.allows_pause_segments
+        self._pause_switch.disabled = not allowed
+        self._pause_switch.active = allowed and self._config.allow_pauses
+
+    @staticmethod
+    def _curve_label(curve):
+        return {
+            IntensityCurve.AUTOMATIC: "Automatisch",
+            IntensityCurve.LINEAR_UP: "Anstieg",
+            IntensityCurve.LINEAR_DOWN: "Abfall",
+            IntensityCurve.TRIANGLE: "Dreieck",
+            IntensityCurve.WAVE: "Wellen",
+            IntensityCurve.PLATEAU: "Plateau",
+            IntensityCurve.RANDOM: "Zufall",
+            IntensityCurve.ESCALATION: "Stufen",
+            IntensityCurve.TEASE: "Anstieg mit Pausen",
+        }[curve]
 
     def _set_curve(self, curve):
         self._config.intensity_curve = curve
-        self._curve_btn.text = curve.value.replace("_", " ").capitalize()
+        self._curve_btn.text = self._curve_label(curve)
         self._curve_menu.dismiss()
 
     def _on_dur_change(self, instance, value):
@@ -326,56 +372,123 @@ class AutoGeneratorScreen(MDScreen):
         self._sym_label.text = f"{int(value)}%"
 
     def _on_freq_range(self, which, value):
-        if which == 'min':
-            self._config.freq_range = (value, self._config.freq_range[1])
-            self._fmin_label.text = f"{int(value)} Hz"
-        else:
-            self._config.freq_range = (self._config.freq_range[0], value)
-            self._fmax_label.text = f"{int(value)} Hz"
+        if which == 'min' and value > self._fmax_slider.value:
+            self._fmax_slider.value = value
+        elif which == 'max' and value < self._fmin_slider.value:
+            self._fmin_slider.value = value
+        lo, hi = self._fmin_slider.value, self._fmax_slider.value
+        self._config.freq_range = (lo, hi)
+        self._fmin_label.text = f"{lo:.0f} Hz"
+        self._fmax_label.text = f"{hi:.0f} Hz"
 
     def _generate(self, *args):
         """Generate a new session."""
-        self._config.session_name = f"Auto: {self._config.style.value.capitalize()}"
-
+        self._config.session_name = _STYLE_LABELS[self._config.style]
         self._last_session = self._generator.generate(self._config)
+        self._show_result()
 
-        # Display result summary (limit to avoid giant black card on phones)
+        for button in (self._save_btn, self._play_btn):
+            button.disabled = False
+
+    def _show_result(self, expanded=False, details=False):
         session = self._last_session
-        total_segs = len(session.segments)
-        max_show = 15  # Show at most this many segments
+        card = self._result_card
+        card.clear_widgets()
+        card.opacity = 1
+        card.add_widget(MDLabel(
+            text=session.name, font_style="H6", size_hint_y=None, height=dp(28),
+        ))
+        meta = f"{session.total_duration_formatted}  ·  {len(session.segments)} Segmente"
+        card.add_widget(MDLabel(
+            text=meta, theme_text_color="Secondary", font_style="Body2",
+            size_hint_y=None, height=dp(24),
+        ))
+        card.add_widget(MDFillRoundFlatButton(
+            text="Technische Details ausblenden" if details else "Technische Details anzeigen",
+            md_bg_color=[.21, .23, .28, 1], theme_text_color="Custom",
+            text_color=(1, 1, 1, 1),
+            on_release=lambda *_: self._show_result(expanded, not details),
+        ))
+        limit = 15 if expanded else 5
+        for segment in session.segments[:limit]:
+            self._add_result_row(card, segment, details, session.allow_pulse_rests)
 
-        info_lines = [
-            f"[b]{session.name}[/b]",
-            f"Dauer: {session.total_duration_formatted}",
-            f"Segmente: {total_segs}",
-            "",
-        ]
+        remaining = min(15, len(session.segments)) - limit
+        if remaining > 0:
+            card.add_widget(MDFillRoundFlatButton(
+                text=f"Weitere {remaining} anzeigen", md_bg_color=[.21, .23, .28, 1],
+                theme_text_color="Custom", text_color=(1, 1, 1, 1),
+                on_release=lambda *_: self._show_result(expanded=True, details=details),
+            ))
+        elif expanded and len(session.segments) > limit:
+            card.add_widget(MDLabel(
+                text=f"15 von {len(session.segments)} Segmenten in der Vorschau",
+                theme_text_color="Secondary", font_style="Caption",
+                size_hint_y=None, height=dp(24),
+            ))
 
-        for i, seg in enumerate(session.segments[:max_show]):
-            info_lines.append(
-                f"  {i + 1}. {seg.name} ({seg.duration:.0f}s) - "
-                f"A:{seg.channel_a.waveform.value}@{seg.channel_a.frequency:.0f}Hz "
-                f"B:{seg.channel_b.waveform.value}@{seg.channel_b.frequency:.0f}Hz"
-            )
+    @staticmethod
+    def _add_result_row(card, segment, details, allow_pulse_rests):
+        row = CardBox(
+            orientation="vertical", size_hint_y=None,
+            padding=[dp(10), dp(5)], bg_color=[.18, .18, .22, 1],
+        )
+        row.bind(minimum_height=row.setter("height"))
+        header = MDBoxLayout(size_hint_y=None, height=dp(26))
+        header.add_widget(MDLabel(text=segment.name, font_style="Subtitle2"))
+        header.add_widget(MDLabel(
+            text=f"{segment.duration:.0f} s", halign="right",
+            theme_text_color="Secondary", font_style="Caption",
+            size_hint_x=None, width=dp(44),
+        ))
+        row.add_widget(header)
 
-        if total_segs > max_show:
-            info_lines.append(f"  ... und {total_segs - max_show} weitere Segmente")
+        if segment.is_pause:
+            card.add_widget(row)
+            return
+        description = _PATTERN_DESCRIPTIONS.get(segment.pulse_pattern)
+        if segment.pulse_pattern == "rests" and not allow_pulse_rests:
+            description = "Pulse mit leisen Zwischenphasen"
+        if description is None:
+            description = "Sanfter Einstieg" if segment.use_envelope else "Gleichmäßiger Verlauf"
+            if segment.gain_contour:
+                description += " mit An- und Abschwellen"
+        if segment.channel_sequence:
+            routing = "Stereo und A/B-Wechsel" if "stereo" in segment.channel_sequence else "A/B-Wechsel"
+            description += f" · {routing}"
+        label = MDLabel(
+            text=description, font_style="Body2", theme_text_color="Secondary", size_hint_y=None,
+        )
+        label.bind(
+            width=lambda widget, width: setattr(widget, "text_size", (width, None)),
+            texture_size=lambda widget, size: setattr(widget, "height", size[1] + dp(4)),
+        )
+        row.add_widget(label)
 
-        self._result_label.text = "\n".join(info_lines)
-        self._result_label.markup = True
-
-        # Cap card height to a sensible maximum
-        shown = min(total_segs, max_show) + (1 if total_segs > max_show else 0)
-        self._result_card.height = min(dp(50 + shown * 22), dp(420))
-
-        self._save_btn.disabled = False
-        self._play_btn.disabled = False
+        if details:
+            for letter, channel in zip(("A", "B"), (segment.channel_a, segment.channel_b)):
+                frequency = f"{channel.frequency:.0f}"
+                if channel.end_frequency is not None and round(channel.end_frequency) != round(channel.frequency):
+                    frequency += f" bis {channel.end_frequency:.0f}"
+                row.add_widget(MDLabel(
+                    text=f"Kanal {letter} · {_WAVEFORM_LABELS[channel.waveform]} · {frequency} Hz",
+                    font_style="Caption", theme_text_color="Secondary",
+                    size_hint_y=None, height=dp(20),
+                ))
+        card.add_widget(row)
 
     def _save(self, *args):
         """Save the generated session."""
         if self._last_session:
-            filepath = self._library.save_session(self._last_session)
-            print(f"Session gespeichert: {filepath}")
+            session = Session.from_dict(self._last_session.to_dict())
+
+            def write_file(name):
+                path = named_path(self._library.sessions_dir, name, ".json")
+                session.name = path.stem
+                self._library.save_session(session, path.name)
+                return path
+
+            ask_save_name("Session speichern", suggest_name(session.segments, session.name), write_file)
 
     def _play(self, *args):
         """Switch to player and play the generated session."""

@@ -9,6 +9,7 @@ Sessions can be saved/loaded as JSON files.
 import json
 import os
 import uuid
+import wave
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import List, Dict, Any, Optional
@@ -39,15 +40,24 @@ class Session:
     # Segments
     segments: List[PatternSegment] = field(default_factory=list)
 
+    smooth_handoffs: bool = False
+    allow_pulse_rests: bool = True
+
     @property
     def total_duration(self) -> float:
         """Total session duration in seconds."""
         return sum(seg.duration for seg in self.segments)
 
     @property
+    def rendered_duration(self) -> float:
+        from .session_render import SessionRenderer
+
+        return SessionRenderer(self, self.sample_rate).sample_count / self.sample_rate
+
+    @property
     def total_duration_formatted(self) -> str:
         """Total duration formatted as HH:MM:SS or MM:SS."""
-        total = self.total_duration
+        total = round(self.rendered_duration)
         hours = int(total // 3600)
         minutes = int((total % 3600) // 60)
         seconds = int(total % 60)
@@ -109,6 +119,8 @@ class Session:
             "sample_rate": self.sample_rate,
             "master_volume": self.master_volume,
             "loop": self.loop,
+            "smooth_handoffs": self.smooth_handoffs,
+            "allow_pulse_rests": self.allow_pulse_rests,
             "segments": [seg.to_dict() for seg in self.segments],
         }
 
@@ -125,6 +137,8 @@ class Session:
             sample_rate=data.get("sample_rate", 44100),
             master_volume=data.get("master_volume", 0.8),
             loop=data.get("loop", False),
+            smooth_handoffs=data.get("smooth_handoffs", False),
+            allow_pulse_rests=data.get("allow_pulse_rests", True),
         )
         for seg_data in data.get("segments", []):
             session.segments.append(PatternSegment.from_dict(seg_data))
@@ -171,6 +185,31 @@ class SessionLibrary:
                 except (json.JSONDecodeError, KeyError):
                     continue
         return sessions
+
+    def list_wav_files(self):
+        """Read export metadata from WAV headers without loading the audio."""
+        exports = []
+        for filename in sorted(os.listdir(self.sessions_dir)):
+            if not filename.lower().endswith(".wav"):
+                continue
+            filepath = os.path.join(self.sessions_dir, filename)
+            if not os.path.isfile(filepath):
+                continue
+            try:
+                with wave.open(filepath, "rb") as wav:
+                    duration = round(wav.getnframes() / wav.getframerate())
+                minutes, seconds = divmod(duration, 60)
+                hours, minutes = divmod(minutes, 60)
+                formatted = f"{minutes:02d}:{seconds:02d}"
+                if hours:
+                    formatted = f"{hours}:{formatted}"
+            except (OSError, EOFError, wave.Error, ZeroDivisionError):
+                formatted = "–"
+            exports.append({
+                "filename": filename, "filepath": filepath, "kind": "wav",
+                "name": os.path.splitext(filename)[0], "duration": formatted,
+            })
+        return exports
 
     def save_session(self, session: Session, filename: str = None) -> str:
         """Save a session. Returns the filepath."""
