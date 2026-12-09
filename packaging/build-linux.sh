@@ -10,7 +10,6 @@ if [[ "$(uname -m)" != x86_64 || ! -f "$portaudio" ]]; then
 fi
 
 KIVY_LOG_MODE=PYTHON python -m PyInstaller --noconfirm --clean --onedir --name "$package" --specpath build \
-    --runtime-hook "$PWD/packaging/portaudio-hook.py" \
     --additional-hooks-dir "$PWD/packaging/hooks" \
     --add-data "$PWD/assets:assets" \
     --add-data "$PWD/presets:presets" \

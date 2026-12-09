@@ -12,7 +12,10 @@ permissions:
 jobs:
   build:
     name: Build APK
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
+    env:
+      PIP_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
+      PIP_BUILD_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
 
     steps:
       - name: Checkout repository
@@ -36,9 +39,7 @@ jobs:
             libtool \
             pkg-config \
             zlib1g-dev \
-            libncurses5-dev \
-            libncursesw5-dev \
-            libtinfo5 \
+            libncurses-dev \
             cmake \
             libffi-dev \
             libssl-dev \
@@ -72,9 +73,6 @@ jobs:
           pip install setuptools buildozer cython
 
       - name: Build APK with Buildozer
-        env:
-          PIP_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
-          PIP_BUILD_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export APP_ANDROID_SDK_PATH="$RUNNER_TEMP/estim2b-android-sdk"
@@ -131,7 +129,7 @@ jobs:
 
   linux:
     name: Build portable Linux package
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
@@ -171,7 +169,7 @@ jobs:
       contents: write
     needs: [build, linux]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout repository
@@ -218,6 +216,7 @@ jobs:
             3. APK öffnen und installieren
 
             ### Linux x86_64
+            Das Archiv wurde unter Ubuntu 26.04 LTS gebaut.
             Entpacke `estim2b-linux-x86_64.tar.gz` in einen beschreibbaren Ordner und starte
             `./estim2b-linux-x86_64/start.sh`. Sessions und WAV-Dateien landen im entpackten
             Ordner unter `sessions/`.

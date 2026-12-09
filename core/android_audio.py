@@ -11,6 +11,9 @@ import numpy as np
 from typing import Optional, Callable
 
 
+_sounddevice_import_lock = threading.Lock()
+
+
 def is_android() -> bool:
     """Check if we're running on Android."""
     try:
@@ -164,6 +167,37 @@ class AndroidAudioStream:
             self._abort_output()
 
 
+def _load_sounddevice():
+    """Load desktop audio on demand, using PortAudio from the portable bundle."""
+    import sys
+
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if bundle_dir is None:
+        import sounddevice
+
+        return sounddevice
+
+    import ctypes.util
+    from pathlib import Path
+
+    with _sounddevice_import_lock:
+        find_library = ctypes.util.find_library
+        bundled_library = Path(bundle_dir) / "libportaudio.so.2"
+
+        def find_packaged_library(name):
+            if name == "portaudio":
+                return str(bundled_library)
+            return find_library(name)
+
+        ctypes.util.find_library = find_packaged_library
+        try:
+            import sounddevice
+
+            return sounddevice
+        finally:
+            ctypes.util.find_library = find_library
+
+
 def create_audio_stream(
     samplerate: int = 44100,
     channels: int = 2,
@@ -188,8 +222,8 @@ def create_audio_stream(
         )
         return stream
     else:
-        import sounddevice as sd
-        stream = sd.OutputStream(
+        sounddevice = _load_sounddevice()
+        stream = sounddevice.OutputStream(
             samplerate=samplerate,
             channels=channels,
             blocksize=blocksize,

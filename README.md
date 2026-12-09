@@ -53,7 +53,7 @@ das Archiv in einen beschreibbaren Ordner. Starte die App mit:
 ```
 
 Das Paket enthält Python und die Anwendungsabhängigkeiten. Es wird auf
-Ubuntu 22.04 gebaut und benötigt eine Linux-Grafik- und Audioumgebung.
+Ubuntu 26.04 LTS gebaut und benötigt eine Linux-Grafik- und Audioumgebung.
 Gespeicherte Sessions und WAV-Dateien liegen unter `sessions/` im entpackten
 Ordner. Kopiere diesen Ordner bei einem Update in die neue Version.
 
