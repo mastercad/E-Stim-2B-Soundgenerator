@@ -76,6 +76,16 @@ jobs:
       - name: Build APK with Buildozer
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          export APP_ANDROID_SDK_PATH="$RUNNER_TEMP/estim2b-android-sdk"
+          export APP_ANDROID_SKIP_UPDATE=True
+          mkdir -p "$APP_ANDROID_SDK_PATH"
+          sdkmanager_path="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          ln -s "$(dirname "$(dirname "$sdkmanager_path")")" "$APP_ANDROID_SDK_PATH/tools"
+          yes 2>/dev/null | "$sdkmanager_path" --sdk_root="$APP_ANDROID_SDK_PATH" --licenses
+          "$sdkmanager_path" --sdk_root="$APP_ANDROID_SDK_PATH" \
+            'platform-tools' 'platforms;android-33' 'build-tools;36.1.0'
+          export ANDROID_HOME="$APP_ANDROID_SDK_PATH"
+          export ANDROID_SDK_ROOT="$APP_ANDROID_SDK_PATH"
           yes 2>/dev/null | buildozer android debug 2>&1 | tee buildozer-full.log
           RESULT=${PIPESTATUS[1]}
           exit "$RESULT"
@@ -143,7 +153,7 @@ jobs:
 
       - name: Build and verify the portable package
         run: |
-          bash packaging/build-linux.sh
+          xvfb-run -a bash packaging/build-linux.sh
           bash packaging/smoke-linux.sh
 
       - name: Upload portable Linux package

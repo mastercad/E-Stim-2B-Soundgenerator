@@ -18,6 +18,12 @@ KIVY_LOG_MODE=PYTHON python -m PyInstaller --noconfirm --clean --onedir --name "
     --add-binary "$portaudio:." \
     main.py
 
+# Let the host's OpenGL drivers use the matching C++ runtime.
+cpp_runtime="dist/$package/_internal/libstdc++.so.6"
+if [[ -e "$cpp_runtime" ]]; then
+    unlink "$cpp_runtime"
+fi
+
 cat > "dist/$package/start.sh" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail

@@ -39,6 +39,10 @@ android.api = 33
 # (int) Minimum API your APK / AAB will support.
 android.minapi = 24
 
+# CI overrides these settings to use a preinstalled stable SDK.
+android.sdk_path =
+android.skip_update = False
+
 # (str) Android NDK version to use
 android.ndk = 25b
 
