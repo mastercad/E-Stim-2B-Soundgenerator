@@ -23,7 +23,27 @@ trap finish EXIT
 "${adb[@]}" shell input keyevent 82
 "${adb[@]}" shell settings put global window_animation_scale 0
 "${adb[@]}" shell settings put global transition_animation_scale 0
-"${adb[@]}" install --no-incremental -r "$E2E_APK"
+deadline=$((SECONDS + 60))
+until timeout 5 "${adb[@]}" shell pm path android | grep -q '^package:'; do
+    if (( SECONDS >= deadline )); then
+        "${adb[@]}" logcat -d -t 200 > "$logfile" || true
+        echo "Android Package Manager did not become ready" >&2
+        exit 1
+    fi
+    sleep 2
+done
+for attempt in 1 2 3; do
+    if install_output=$("${adb[@]}" install --no-incremental --no-streaming -r "$E2E_APK" 2>&1); then
+        printf '%s\n' "$install_output"
+        break
+    fi
+    printf '%s\n' "$install_output" >&2
+    if (( attempt == 3 )) || [[ "$install_output" != *"Failure calling service package: Broken pipe"* ]]; then
+        "${adb[@]}" logcat -d -t 200 > "$logfile" || true
+        exit 1
+    fi
+    sleep 5
+done
 "${adb[@]}" shell pm clear "$package"
 "${adb[@]}" logcat -v brief -T 1 > "$logfile" &
 pid=$!
