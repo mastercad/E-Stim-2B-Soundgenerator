@@ -3,8 +3,9 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -28,6 +29,48 @@ with patch.dict('sys.modules', {'sounddevice': None}):
 
 
 class SessionAudioTests(unittest.TestCase):
+    def test_teasing_level_control_only_attenuates_and_handles_overlaps(self):
+        segments = [
+            PatternSegment(duration=.5, transition=TransitionType.CROSSFADE,
+                           transition_duration=.15,
+                           channel_a=ChannelConfig(WaveformType.SQUARE, 180, .2),
+                           channel_b=ChannelConfig(WaveformType.SINE, 160, .3)),
+            PatternSegment(duration=.5,
+                           channel_a=ChannelConfig(WaveformType.SQUARE, 180, .9),
+                           channel_b=ChannelConfig(WaveformType.SINE, 160, .8)),
+        ]
+        session = Session(segments=segments, description="Auto-generiert | Stil: teasing | Kurve: automatic")
+        renderer = SessionRenderer(session, 8000)
+        reference = SessionRenderer(Session(segments=segments), 8000)
+        output = renderer.render(0, renderer.sample_count)
+        original = reference.render(0, reference.sample_count)
+        self.assertEqual(renderer.sample_count, reference.sample_count)
+        self.assertLess(float(np.max(np.abs(output))), .200001)
+        self.assertGreater(float(np.max(np.abs(original))), .89)
+        self.assertTrue(np.all(np.abs(output) <= np.abs(original) + 1e-7))
+        streamed = np.concatenate([
+            renderer.render(start, min(311, renderer.sample_count - start))
+            for start in range(0, renderer.sample_count, 311)
+        ])
+        np.testing.assert_array_equal(streamed, output)
+
+        session.master_volume = 2.0
+        engine = audio_engine.AudioEngine(8000)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(session)
+        playback = np.empty_like(output)
+        engine._audio_callback(playback, len(playback), android_audio.BUFFERED_AUDIO_TRACK, None)
+        self.assertLess(float(np.max(np.abs(playback))), .200001)
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "teasing.wav")
+            AudioExporter(8000).export_session(session, path)
+            with wave.open(path, "rb") as wav:
+                pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+            self.assertLessEqual(int(np.max(np.abs(pcm))), int(.200001 * 32767))
+
+        legacy = Session.from_dict({"description": None})
+        self.assertEqual(SessionRenderer(legacy, 8000).sample_count, 0)
+
     def test_continuous_modulation_matches_one_shot_across_one_second(self):
         params = ModulationParams(ModulationType.AM, rate=1.25, depth=.5)
         signal = np.ones(24 * 2048)
@@ -139,6 +182,37 @@ class SessionAudioTests(unittest.TestCase):
                 self.assertAlmostEqual(float(peak_start), expected[0], delta=.015)
                 self.assertAlmostEqual(float(peak_end), expected[1], delta=.015)
 
+    def test_live_waveform_change_crossfades_only_the_selected_channel(self):
+        session = Session(segments=[PatternSegment(
+            duration=3,
+            channel_a=ChannelConfig(WaveformType.SINE, 323),
+            channel_b=ChannelConfig(WaveformType.TRIANGLE, 667),
+            modulation_a=ModulationParams(ModulationType.TREMOLO, 5.8, .4),
+            modulation_b=ModulationParams(ModulationType.TREMOLO, 3.1, .48),
+        )])
+        for channel, index in (("a", 0), ("b", 1)):
+            with self.subTest(channel=channel):
+                changed, control = audio_engine.AudioEngine(), audio_engine.AudioEngine()
+                for engine in (changed, control):
+                    with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+                        engine.play_session(session)
+                output = np.empty((changed.BUFFER_SIZE, 2), dtype=np.float32)
+                reference = np.empty_like(output)
+                for _ in range(10):
+                    changed._audio_callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+                    control._audio_callback(reference, len(reference), android_audio.BUFFERED_AUDIO_TRACK, None)
+                np.testing.assert_array_equal(output, reference)
+
+                changed.set_waveform(channel, WaveformType.SAWTOOTH)
+                changed._audio_callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+                control._audio_callback(reference, len(reference), android_audio.BUFFERED_AUDIO_TRACK, None)
+
+                np.testing.assert_array_equal(output[:, 1 - index], reference[:, 1 - index])
+                self.assertAlmostEqual(float(output[0, index]), float(reference[0, index]), places=6)
+                self.assertGreater(float(np.max(np.abs(output[:, index] - reference[:, index]))), .1)
+                self.assertEqual(changed.position, control.position)
+                self.assertIsNone(changed.audio_fault)
+
     def test_audio_fault_stays_muted_after_underflow_or_late_callback(self):
         for fault in ("underflow", "deadline"):
             with self.subTest(fault=fault):
@@ -156,26 +230,100 @@ class SessionAudioTests(unittest.TestCase):
                 engine._audio_callback(output, len(output), None, None)
                 self.assertTrue(np.all(output == 0))
 
-    def test_android_underrun_is_detected_before_writing_another_signal_block(self):
+    def test_android_propagates_an_underrun_from_the_native_writer(self):
         backend = AndroidAudioStream.__new__(AndroidAudioStream)
         backend.blocksize = 32
         backend.channels = 2
         backend._running = True
         backend._aborting = False
-        backend._underruns = 0
+        backend._primed = Mock()
         calls = []
         backend.callback = lambda out, *_: out.fill(.5)
         backend.on_error = lambda message: calls.append(message)
-        backend._track = SimpleNamespace(
-            getUnderrunCount=lambda: 1,
-            write=lambda *_: self.fail("Audio was submitted after an underrun"),
-            pause=lambda: calls.append("pause"),
-            flush=lambda: calls.append("flush"),
+        backend._writer = SimpleNamespace(
+            submit=Mock(return_value=False), getFailure=lambda: "AudioTrack underrun",
+            hadUnderrun=lambda: True, abort=lambda: calls.append("abort"),
+            getLastWriteNanos=lambda: 1_000_000,
         )
-        backend._audio_loop()
+        with self.assertLogs("core.android_audio", level="WARNING") as captured:
+            backend._audio_loop()
         self.assertFalse(backend._running)
         self.assertIn("Pufferaussetzer", calls[0])
-        self.assertEqual(calls[1:], ["pause", "flush"])
+        self.assertEqual(calls[1:], ["abort"])
+        backend._writer.submit.assert_called_once()
+        self.assertIn("AudioTrack underrun", captured.output[0])
+
+    def test_android_uses_track_underruns_instead_of_one_block_render_time(self):
+        engine = audio_engine.AudioEngine()
+        backend = AndroidAudioStream.__new__(AndroidAudioStream)
+        backend.blocksize = 2048
+        backend.channels = 2
+        backend._running = True
+        backend._aborting = False
+        backend._primed = Mock()
+        backend.callback = engine._audio_callback
+        backend.on_error = engine._set_audio_fault
+        backend._writer = SimpleNamespace(
+            submit=Mock(side_effect=(True, False)), getFailure=lambda: "AudioTrack underrun",
+            hadUnderrun=lambda: True, abort=lambda: None,
+            getLastWriteNanos=lambda: 1_000_000,
+        )
+
+        with patch.object(engine, '_render_output', side_effect=lambda out, _: out.fill(.5)):
+            with patch.object(audio_engine, 'perf_counter', side_effect=(1.0, 1.1, 1.2, 1.3)):
+                with self.assertLogs("core.android_audio", level="WARNING"):
+                    backend._audio_loop()
+
+        first_block = backend._writer.submit.call_args_list[0].args[0]
+        self.assertTrue(np.all(np.frombuffer(first_block, dtype='<i2') == 16383))
+        self.assertIn("Pufferaussetzer", engine.audio_fault)
+
+    def test_android_primes_the_track_with_silence_within_its_capacity(self):
+        backend = AndroidAudioStream.__new__(AndroidAudioStream)
+        backend.channels = 2
+        backend._block_bytes = 128
+        backend._buffer_size = 6 * backend._block_bytes
+        backend._running = False
+        backend._primed = android_audio.threading.Event()
+        calls = []
+        backend._write_pcm = calls.append
+        backend._track = SimpleNamespace(
+            getBufferSizeInFrames=lambda: 80,
+            getUnderrunCount=lambda: 0,
+            play=lambda: calls.append("play"),
+        )
+        def render_ahead(pcm):
+            calls.append(pcm)
+            if calls.count(bytes(128)) == 4:
+                backend._running = False
+            return True
+
+        backend.blocksize = 32
+        backend.callback = None
+        backend.AudioTrackWriter = Mock(return_value=SimpleNamespace(
+            start=lambda: calls.append("writer"), submit=render_ahead,
+        ))
+        with patch.object(android_audio.threading, 'Thread') as thread:
+            thread.return_value.start.side_effect = backend._audio_loop
+            backend.start()
+        backend.AudioTrackWriter.assert_called_once_with(backend._track, 4, 0, 320, 4)
+        self.assertEqual(calls, [bytes(320), *([bytes(128)] * 4), "play", "writer"])
+
+    def test_android_allocates_six_blocks_even_if_track_minimum_is_smaller(self):
+        track = Mock()
+        track.getMinBufferSize.return_value = 4096
+        track.MODE_STREAM = 1
+        classes = {
+            "android.media.AudioTrack": track,
+            "android.media.AudioFormat": SimpleNamespace(
+                CHANNEL_OUT_STEREO=12, ENCODING_PCM_16BIT=2
+            ),
+            "android.media.AudioManager": SimpleNamespace(STREAM_MUSIC=3),
+            "org.estim2b.audio.AudioTrackWriter": Mock(),
+        }
+        with patch.dict('sys.modules', {'jnius': SimpleNamespace(autoclass=classes.__getitem__)}):
+            AndroidAudioStream(samplerate=44100, channels=2, blocksize=2048)
+        track.assert_called_once_with(3, 44100, 12, 2, 6 * 2048 * 2 * 2, 1)
 
     def test_transport_starts_silent_and_drains_fade_before_stop_or_pause(self):
         for session in (None, Session(segments=[PatternSegment(duration=2)])):
@@ -287,11 +435,228 @@ class SessionAudioTests(unittest.TestCase):
             router.close()
             self.assertEqual(calls, ["start", "close"])
 
+    def test_explicit_restart_replaces_the_track_after_an_android_underrun(self):
+        router = audio_output.SharedAudioOutput()
+        self.addCleanup(router.close)
+        session = Session(segments=[PatternSegment(duration=2)])
+        engine = audio_engine.AudioEngine(stream_factory=router.open)
+        backends = []
+
+        def create_stream(**kwargs):
+            backend = SimpleNamespace(
+                start=Mock(), close=Mock(), had_underrun=False, **kwargs
+            )
+            backends.append(backend)
+            return backend
+
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            audio_output, "create_audio_stream", side_effect=create_stream
+        ):
+            engine.play_session(session)
+            backends[0].had_underrun = True
+            backends[0].on_error("AudioTrack meldet einen Pufferaussetzer")
+            engine.stop()
+            self.assertEqual(len(backends), 1)
+
+            engine.play_session(session)
+            backends[0].close.assert_called_once()
+            self.assertTrue(backends[1].recover_underrun)
+            self.assertIsNone(engine.audio_fault)
+            output = np.empty((2048, 2), dtype=np.float32)
+            for _ in range(4):
+                backends[1].callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+            self.assertTrue(np.any(output))
+
+    def test_android_stop_discards_the_backend_and_ignores_its_late_faults(self):
+        router = audio_output.SharedAudioOutput()
+        self.addCleanup(router.close)
+        connections = []
+        configs = []
+
+        def create_stream(**kwargs):
+            configs.append(kwargs)
+            backend = Mock(spec=AndroidAudioStream)
+            backend.had_underrun = False
+            connections.append(backend)
+            return backend
+
+        engine = audio_engine.AudioEngine(stream_factory=router.open)
+        session = Session(segments=[PatternSegment(duration=2)])
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            audio_output, "create_audio_stream", side_effect=create_stream
+        ):
+            engine.play_session(session)
+            with patch.object(engine, "_drain_output") as drain:
+                engine.stop()
+                drain.assert_not_called()
+            connections[0].close.assert_called_once()
+
+            engine.play_session(session)
+            configs[0]["on_error"]("late error from the retired track")
+            output = np.empty((2048, 2), dtype=np.float32)
+            configs[0]["callback"](output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+            self.assertTrue(np.all(output == 0))
+            for _ in range(4):
+                configs[1]["callback"](output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+            self.assertTrue(np.any(output))
+            self.assertIsNone(engine.audio_fault)
+
+    def test_android_pause_drains_before_closing_and_resumes_at_the_rendered_position(self):
+        router = audio_output.SharedAudioOutput()
+        self.addCleanup(router.close)
+        engine = audio_engine.AudioEngine(stream_factory=router.open)
+        first = Mock(spec=AndroidAudioStream)
+        second = Mock(spec=AndroidAudioStream)
+        first.had_underrun = second.had_underrun = False
+        configs = []
+        output = np.empty((2048, 2), dtype=np.float32)
+
+        def create_stream(**kwargs):
+            configs.append(kwargs)
+            return (first, second)[len(configs) - 1]
+
+        def pump(stream_index):
+            configs[stream_index]["callback"](output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+
+        def finish_fade(_timeout):
+            pump(0)
+            return engine._output_silent.is_set()
+
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            audio_output, "create_audio_stream", side_effect=create_stream
+        ):
+            engine.play_session(Session(segments=[PatternSegment(duration=2)]))
+            for _ in range(4):
+                pump(0)
+            with patch.object(engine._output_silent, "wait", side_effect=finish_fade):
+                engine.pause()
+            self.assertTrue(engine.is_paused)
+            self.assertEqual([call[0] for call in first.method_calls if call[0] in ("stop", "close")],
+                             ["stop", "close"])
+            paused_position = engine.position
+            engine.resume()
+            self.assertEqual(engine.position, paused_position)
+            for _ in range(4):
+                pump(1)
+            self.assertGreater(engine.position, paused_position)
+
+    def test_stop_defers_closing_a_wav_still_used_by_an_audio_callback(self):
+        engine = audio_engine.AudioEngine()
+        entered = Event()
+        finish = Event()
+        source = Mock()
+        engine._wav = source
+        output = np.empty((128, 2), dtype=np.float32)
+
+        def held_render(samples, _frames):
+            entered.set()
+            finish.wait(2)
+            samples.fill(.5)
+            return False
+
+        thread = Thread(target=engine._audio_callback, args=(output, len(output), None, None))
+        with patch.object(engine, "_render_output", side_effect=held_render), patch.object(
+            audio_engine, "HAS_AUDIO", True
+        ):
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(1))
+                engine.stop()
+                source.close.assert_not_called()
+                with self.assertRaisesRegex(RuntimeError, "vorherige Audioblock"):
+                    engine.play_free()
+            finally:
+                finish.set()
+                thread.join(2)
+        self.assertFalse(thread.is_alive())
+        source.close.assert_called_once()
+        self.assertTrue(np.all(output == 0))
+
+    def test_android_natural_completion_drains_the_tail_before_closing(self):
+        router = audio_output.SharedAudioOutput()
+        self.addCleanup(router.close)
+        engine = audio_engine.AudioEngine(stream_factory=router.open)
+        backend = Mock(spec=AndroidAudioStream)
+        backend.had_underrun = False
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            audio_output, "create_audio_stream", return_value=backend
+        ) as create:
+            engine.play_session(Session(segments=[PatternSegment(duration=1)]))
+            callback = create.call_args.kwargs["callback"]
+            output = np.empty((2048, 2), dtype=np.float32)
+            for _ in range(32):
+                callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+                if engine._session_finished:
+                    break
+            self.assertTrue(engine._session_finished)
+            self.assertTrue(engine.finish_playback())
+            self.assertFalse(engine.is_playing)
+            self.assertEqual([call[0] for call in backend.method_calls if call[0] in ("stop", "close")],
+                             ["stop", "close"])
+
+    def test_desktop_drain_preserves_the_in_flight_final_block(self):
+        router = audio_output.SharedAudioOutput()
+        self.addCleanup(router.close)
+        rendering = Event()
+        draining = Event()
+        release_render = Event()
+        output = np.empty((128, 2), dtype=np.float32)
+
+        class RenderBarrier:
+            def __init__(self):
+                self.lock = Lock()
+
+            def __enter__(self):
+                self.lock.acquire()
+
+            def __exit__(self, *_error):
+                self.release()
+
+            def acquire(self, *, timeout):
+                draining.set()
+                return self.lock.acquire(timeout=timeout)
+
+            def release(self):
+                self.lock.release()
+
+            def locked(self):
+                return self.lock.locked()
+
+        def render(samples, *_args):
+            rendering.set()
+            release_render.wait(1)
+            samples.fill(.25)
+
+        router._render_lock = RenderBarrier()
+        stream = router.open(samplerate=44100, channels=2, blocksize=128, dtype="float32",
+                             callback=render, on_error=Mock())
+        with patch.object(audio_output, "create_audio_stream", return_value=Mock()) as create:
+            stream.start()
+        draining.clear()
+        callback = create.call_args.kwargs["callback"]
+        render_thread = Thread(target=callback, args=(output, len(output), None, None))
+        drain_thread = Thread(target=stream.stop)
+        render_thread.start()
+        try:
+            self.assertTrue(rendering.wait(1))
+            drain_thread.start()
+            self.assertTrue(draining.wait(1))
+        finally:
+            release_render.set()
+            render_thread.join(1)
+            if drain_thread.ident is not None:
+                drain_thread.join(1)
+        self.assertFalse(drain_thread.is_alive())
+        np.testing.assert_array_equal(output, .25)
+        callback(output, len(output), None, None)
+        np.testing.assert_array_equal(output, 0)
+
     def test_android_stop_waits_until_queued_samples_have_played(self):
         backend = AndroidAudioStream.__new__(AndroidAudioStream)
         backend.channels = 2
         backend.samplerate = 8000
         backend._buffer_size = 512
+        backend._block_bytes = 128
         backend._running = True
         backend._aborting = False
         backend._written_bytes = 512
@@ -302,10 +667,17 @@ class SessionAudioTests(unittest.TestCase):
             getPlaybackHeadPosition=lambda: next(positions),
             stop=lambda: calls.append("stop"),
         )
+        backend._writer = SimpleNamespace(
+            finish=lambda: calls.append("finish"),
+            join=lambda _timeout: calls.append("join"),
+            isAlive=lambda: False,
+            getFailure=lambda: None,
+            getWrittenBytes=lambda: 512,
+        )
         with patch.object(android_audio, "sleep") as wait:
             backend.stop()
         wait.assert_called_once()
-        self.assertEqual(calls, ["stop"])
+        self.assertEqual(calls, ["finish", "join", "stop"])
 
     def test_wav_export_is_listed_and_plays_at_its_native_sample_rate(self):
         rate = 8000

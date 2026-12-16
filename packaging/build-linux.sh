@@ -14,6 +14,7 @@ KIVY_LOG_MODE=PYTHON python -m PyInstaller --noconfirm --clean --onedir --name "
     --add-data "$PWD/assets:assets" \
     --add-data "$PWD/presets:presets" \
     --add-data "$PWD/ui/app.kv:ui" \
+    --add-data "$PWD/ui/locales:ui/locales" \
     --add-binary "$portaudio:." \
     main.py
 

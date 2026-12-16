@@ -5,13 +5,17 @@ Uses Android's AudioTrack via pyjnius to output real-time audio,
 since sounddevice/PortAudio is not available on Android.
 """
 
+import logging
 import threading
-from time import monotonic, sleep
+from time import monotonic, sleep, thread_time
 import numpy as np
 from typing import Optional, Callable
 
 
 _sounddevice_import_lock = threading.Lock()
+_logger = logging.getLogger(__name__)
+BUFFERED_AUDIO_TRACK = object()
+_ANDROID_RENDER_AHEAD_BLOCKS = 4
 
 
 def is_android() -> bool:
@@ -44,6 +48,7 @@ class AndroidAudioStream:
         dtype: str = 'float32',
         callback: Optional[Callable] = None,
         on_error: Optional[Callable] = None,
+        buffer_blocks: int = 6,
     ):
         self.samplerate = samplerate
         self.channels = channels
@@ -54,6 +59,8 @@ class AndroidAudioStream:
         self._aborting = False
         self._written_bytes = 0
         self._thread: Optional[threading.Thread] = None
+        self._writer = None
+        self._primed = threading.Event()
 
         # Android AudioTrack setup
         from jnius import autoclass
@@ -61,6 +68,7 @@ class AndroidAudioStream:
         self.AudioTrack = autoclass('android.media.AudioTrack')
         self.AudioFormat = autoclass('android.media.AudioFormat')
         self.AudioManager = autoclass('android.media.AudioManager')
+        self.AudioTrackWriter = autoclass('org.estim2b.audio.AudioTrackWriter')
 
         # Channel config
         if channels == 2:
@@ -77,8 +85,9 @@ class AndroidAudioStream:
             self._channel_config,
             self._encoding,
         )
-        # Use at least 2x blocksize for smooth playback
-        self._buffer_size = max(min_buf, blocksize * channels * 2 * 2)
+        # Queue several blocks so a brief scheduling delay does not interrupt playback.
+        self._block_bytes = blocksize * channels * 2
+        self._buffer_size = max(min_buf, buffer_blocks * self._block_bytes)
 
         # Create AudioTrack
         self._track = self.AudioTrack(
@@ -96,33 +105,53 @@ class AndroidAudioStream:
             return
         self._aborting = False
         self._written_bytes = 0
-        silence = bytes(self.blocksize * self.channels * 2)
+        self._primed.clear()
+        capacity = self._track.getBufferSizeInFrames() * self.channels * 2
+        silence = bytes(min(capacity, self._buffer_size - self._block_bytes))
         self._write_pcm(silence)
         self._underruns = self._track.getUnderrunCount()
-        self._track.play()
+        self._writer = self.AudioTrackWriter(
+            self._track, _ANDROID_RENDER_AHEAD_BLOCKS, self._underruns, len(silence), self.channels * 2
+        )
         self._running = True
         self._thread = threading.Thread(target=self._audio_loop, daemon=True)
         self._thread.start()
+        if not self._primed.wait(timeout=3.0) or self._aborting:
+            self._abort_output()
+            raise RuntimeError("AudioTrack konnte den Startpuffer nicht füllen")
+        self._track.play()
+        self._writer.start()
 
     def _abort_output(self):
         self._aborting = True
         self._running = False
-        self._track.pause()
-        self._track.flush()
+        self._primed.set()
+        if self._writer:
+            self._writer.abort()
+
+    @property
+    def had_underrun(self):
+        return self._writer is not None and self._writer.hadUnderrun()
 
     def stop(self):
         """Stop after the final submitted samples have played."""
         if not self._running:
             return
         self._running = False
-        deadline = monotonic() + .5 + self._buffer_size / (2 * self.channels * self.samplerate)
+        queued_bytes = self._buffer_size + _ANDROID_RENDER_AHEAD_BLOCKS * self._block_bytes
+        deadline = monotonic() + .5 + queued_bytes / (2 * self.channels * self.samplerate)
         if self._thread:
             self._thread.join(timeout=max(0.0, deadline - monotonic()))
             if self._thread.is_alive():
                 self._abort_output()
                 raise RuntimeError("AudioTrack hat den letzten Schreibvorgang nicht beendet")
             self._thread = None
-        frames = self._written_bytes // (2 * self.channels)
+        self._writer.finish()
+        self._writer.join(max(1, round(1000 * (deadline - monotonic()))))
+        if self._writer.isAlive() or self._writer.getFailure():
+            self._abort_output()
+            raise RuntimeError("AudioTrack hat die vorgerechneten Blöcke nicht vollständig abgespielt")
+        frames = self._writer.getWrittenBytes() // (2 * self.channels)
         while not self._aborting and (self._track.getPlaybackHeadPosition() & 0xFFFFFFFF) < frames:
             if monotonic() >= deadline:
                 self._abort_output()
@@ -132,12 +161,15 @@ class AndroidAudioStream:
 
     def close(self):
         """Release resources, discarding queued audio if still running."""
-        if self._running or (self._thread and self._thread.is_alive()):
+        if self._running or (self._writer and self._writer.isAlive()):
             self._abort_output()
         if self._thread:
             self._thread.join(timeout=1.0)
             self._thread = None
-        self._track.release()
+        if self._writer:
+            self._writer.releaseWhenStopped()
+        else:
+            self._track.release()
 
     def _write_pcm(self, data):
         offset = 0
@@ -149,22 +181,41 @@ class AndroidAudioStream:
             self._written_bytes += written
 
     def _audio_loop(self):
-        """Write complete stereo blocks and stop if AudioTrack reports a gap."""
+        """Render ahead of the Android writer and stop if it reports a fault."""
         outdata = np.empty((self.blocksize, self.channels), dtype=np.float32)
+        render_duration = render_cpu = 0.0
+        blocks_to_prime = _ANDROID_RENDER_AHEAD_BLOCKS
         try:
             while self._running:
+                render_start = monotonic()
+                render_cpu_start = thread_time()
                 if self.callback:
-                    self.callback(outdata, self.blocksize, None, None)
+                    self.callback(outdata, self.blocksize, BUFFERED_AUDIO_TRACK, None)
                 else:
                     outdata.fill(0)
-                if self._track.getUnderrunCount() != self._underruns:
-                    raise RuntimeError("AudioTrack meldet einen Pufferaussetzer")
-                if not self._aborting:
-                    self._write_pcm((outdata * 32767).astype("<i2").tobytes())
+                pcm = (outdata * 32767).astype("<i2").tobytes()
+                render_duration = monotonic() - render_start
+                render_cpu = thread_time() - render_cpu_start
+                if self._aborting:
+                    return
+                if not self._writer.submit(pcm):
+                    if not self._running:
+                        return
+                    raise RuntimeError(self._writer.getFailure() or "AudioTrack-Schreibthread beendet")
+                if blocks_to_prime:
+                    blocks_to_prime -= 1
+                    if blocks_to_prime == 0:
+                        self._primed.set()
         except Exception as error:
             if not self._aborting and self.on_error:
-                self.on_error(str(error))
+                self.on_error("AudioTrack meldet einen Pufferaussetzer" if self.had_underrun else str(error))
             self._abort_output()
+            if self.had_underrun:
+                _logger.warning(
+                    "AudioTrack underrun, last rendered block %.1f ms (CPU %.1f ms), last native write %.1f ms, %s",
+                    render_duration * 1000, render_cpu * 1000, self._writer.getLastWriteNanos() / 1e6,
+                    self._writer.getFailure(),
+                )
 
 
 def _load_sounddevice():
@@ -205,6 +256,7 @@ def create_audio_stream(
     dtype: str = 'float32',
     callback: Callable = None,
     on_error: Callable = None,
+    recover_underrun: bool = False,
 ):
     """
     Factory function: creates the appropriate audio stream for the platform.
@@ -219,6 +271,7 @@ def create_audio_stream(
             blocksize=blocksize,
             dtype=dtype,
             callback=callback, on_error=on_error,
+            buffer_blocks=10 if recover_underrun else 6,
         )
         return stream
     else:

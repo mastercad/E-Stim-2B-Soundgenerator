@@ -1,0 +1,9 @@
+E-Stim 2B Sound Generator
+
+Crea, reproduce y guarda patrones de estimulación estéreo como WAV.
+
+Crea señales de audio estéreo personalizadas para la entrada de audio del E-Stim 2B, un dispositivo de electroestimulación erótica. El canal izquierdo controla el canal A y el derecho, el canal B.
+
+Ajusta la forma de onda, la frecuencia, la amplitud y la modulación de cada canal. Combina segmentos y transiciones en el editor o genera una sesión con tus ajustes. Reproduce tus sesiones y modifica los parámetros durante la reproducción.
+
+Guarda tus sesiones y archivos WAV estéreo en el dispositivo y accede a ellos desde la biblioteca.

@@ -44,6 +44,15 @@ class SessionRenderer:
         self.sample_rate = sample_rate
         self.waveform = WaveformGenerator(sample_rate)
         self.modulator = Modulator(sample_rate)
+        # Older generated sessions already record their style in the description.
+        generated_style = session.description.split(" | ", 2)[:2] if isinstance(session.description, str) else []
+        self.level_ceiling = None
+        if generated_style == ["Auto-generiert", "Stil: teasing"]:
+            self.level_ceiling = min(
+                (channel.amplitude for segment in session.segments if not segment.is_pause
+                 for channel in (segment.channel_a, segment.channel_b) if channel.amplitude > 0),
+                default=0.0,
+            )
         self.windows = []
         for index, segment in enumerate(session.segments):
             edge_seconds = .16 if self._smooth(segment) else .01
@@ -173,6 +182,7 @@ class SessionRenderer:
 
     def render(self, start, frames, overrides=None):
         output = np.zeros((frames, 2), dtype=np.float32)
+        peak_budget = np.zeros(frames) if self.level_ceiling is not None else None
         stop = start + frames
         first = max(0, bisect_right(self.starts, start) - 2)
         for window_index in range(first, len(self.windows)):
@@ -213,6 +223,9 @@ class SessionRenderer:
                 if smooth:
                     envelope = .55 + .45 * envelope
                 gain *= envelope
+            if peak_budget is not None:
+                # Bound overlapping carriers together and keep the stereo mix.
+                peak_budget[lo - start:hi - start] += gain * max(channel.amplitude for channel in channels)
 
             times = indices / self.sample_rate
             pattern = PULSE_PATTERNS.get(segment.pulse_pattern)
@@ -264,4 +277,11 @@ class SessionRenderer:
                     signal *= self._join_gain(window_index, indices, channel_index, channel.amplitude)
                 output[lo - start:hi - start, channel_index] += signal * gain
         self._apply_channel_routing(output, start)
+        if peak_budget is not None:
+            np.maximum(peak_budget, np.max(np.abs(output), axis=1), out=peak_budget)
+            np.maximum(peak_budget, self.level_ceiling, out=peak_budget)
+            if self.level_ceiling:
+                output *= (self.level_ceiling / peak_budget)[:, None]
+            else:
+                output.fill(0)
         return output

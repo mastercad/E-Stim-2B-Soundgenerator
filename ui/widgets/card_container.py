@@ -1,19 +1,9 @@
-"""
-CardBox — A scroll-safe card-like container.
-
-MDCard inherits from ButtonBehavior, which calls touch.grab(self) on
-every touch and returns True.  This prevents Kivy's ScrollView from
-ever seeing the touch event, completely blocking scroll on Android.
-
-CardBox is a plain BoxLayout with a rounded, coloured background drawn
-via Canvas instructions.  It looks like an MDCard but has **zero** touch
-handling of its own, so ScrollView scrolling works everywhere.
-"""
+"""A BoxLayout with a rounded background and ordinary child touch handling."""
 
 from kivy.uix.boxlayout import BoxLayout
 from kivy.graphics import Color, RoundedRectangle
 from kivy.metrics import dp
-from kivy.properties import ListProperty, NumericProperty
+from kivy.properties import ListProperty
 
 
 class CardBox(BoxLayout):

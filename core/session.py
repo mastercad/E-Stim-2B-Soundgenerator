@@ -44,6 +44,11 @@ class Session:
     allow_pulse_rests: bool = True
 
     @property
+    def output_gain(self) -> float:
+        """Bound the stored master volume before applying it to audio."""
+        return max(0.0, min(self.master_volume, 1.0))
+
+    @property
     def total_duration(self) -> float:
         """Total session duration in seconds."""
         return sum(seg.duration for seg in self.segments)
@@ -158,12 +163,21 @@ class Session:
         return cls.from_dict(data)
 
 
+def session_storage_dir():
+    """Keep Android user files outside the directory replaced by the bootstrap."""
+    app_files = os.environ.get("ANDROID_PRIVATE")
+    if not app_files:
+        return "sessions"
+
+    return os.path.join(app_files, "sessions")
+
+
 class SessionLibrary:
     """Manages a collection of saved sessions."""
 
-    def __init__(self, sessions_dir: str = "sessions"):
-        self.sessions_dir = sessions_dir
-        os.makedirs(sessions_dir, exist_ok=True)
+    def __init__(self, sessions_dir: str | None = None):
+        self.sessions_dir = session_storage_dir() if sessions_dir is None else sessions_dir
+        os.makedirs(self.sessions_dir, exist_ok=True)
 
     def list_sessions(self) -> List[Dict[str, str]]:
         """List all saved sessions with basic info."""

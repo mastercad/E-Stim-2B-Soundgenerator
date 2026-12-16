@@ -1,64 +1,72 @@
-"""
-Home Screen - Main navigation hub.
-"""
+"""Home screen and its two-column navigation grid."""
 
-from kivymd.uix.screen import MDScreen
-from kivymd.uix.card import MDCard
-from kivymd.uix.label import MDLabel, MDIcon
+from kivy.metrics import dp, sp
+from kivy.uix.anchorlayout import AnchorLayout
+from kivy.uix.behaviors import ButtonBehavior
+from kivy.uix.gridlayout import GridLayout
+from kivy.uix.scrollview import ScrollView
+from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.button import MDIconButton
-from kivy.uix.gridlayout import GridLayout
-from kivy.metrics import dp
+from kivymd.uix.label import MDIcon, MDLabel
+from kivymd.uix.screen import MDScreen
+
+from ui.i18n import tr
+from ui.widgets.card_container import CardBox
 
 
-class MenuCard(MDCard):
-    """A clickable menu card for navigation."""
+def _wrapped_label(text, style, color, minimum_height=0):
+    label = MDLabel(
+        text=text,
+        font_style=style,
+        halign="center",
+        valign="middle",
+        size_hint_y=None,
+        theme_text_color="Custom",
+        text_color=color,
+    )
+
+    def fit_width(widget, width):
+        widget.text_size = (width, None)
+
+    def fit_height(widget, texture_size):
+        widget.height = max(dp(minimum_height), texture_size[1])
+
+    label.bind(width=fit_width, texture_size=fit_height)
+    fit_height(label, label.texture_size)
+    return label
+
+
+class MenuCard(ButtonBehavior, CardBox):
+    """Navigation tile that grows with its translated text."""
 
     def __init__(self, title, icon, description, screen_name, screen_manager, **kwargs):
         super().__init__(**kwargs)
         self.screen_name = screen_name
         self.screen_manager = screen_manager
         self.orientation = "vertical"
-        self.padding = dp(16)
+        self.padding = [dp(10), dp(12)]
         self.spacing = dp(8)
-        self.size_hint = (1, None)
-        self.height = dp(120)
-        self.md_bg_color = [0.15, 0.15, 0.2, 1]
-        self.radius = [dp(12)]
-        self.ripple_behavior = True
+        self.bg_color = (0.12, 0.15, 0.20, 1)
+        self.radius = [dp(16)]
 
-        # Icon
-        icon_widget = MDIcon(
+        icon_slot = AnchorLayout(size_hint_y=None, height=dp(34))
+        icon_slot.add_widget(MDIcon(
             icon=icon,
             halign="center",
-            font_size=dp(36),
+            font_size=sp(26),
             theme_text_color="Custom",
-            text_color=[0.3, 0.7, 1.0, 1.0],
-        )
-        self.add_widget(icon_widget)
-
-        # Title
-        title_label = MDLabel(
-            text=title,
-            halign="center",
-            font_style="Subtitle1",
-            theme_text_color="Custom",
-            text_color=[1, 1, 1, 1],
-        )
-        self.add_widget(title_label)
-
-        # Description
-        desc_label = MDLabel(
-            text=description,
-            halign="center",
-            font_style="Caption",
-            theme_text_color="Custom",
-            text_color=[0.7, 0.7, 0.7, 1],
-        )
-        self.add_widget(desc_label)
+            text_color=(0.40, 0.75, 1, 1),
+        ))
+        self.add_widget(icon_slot)
+        self.add_widget(_wrapped_label(title, "Subtitle2", (0.96, 0.97, 1, 1), minimum_height=34))
+        self.add_widget(_wrapped_label(description, "Caption", (0.71, 0.76, 0.83, 1), minimum_height=32))
 
     def on_release(self):
         self.screen_manager.current = self.screen_name
+
+    def on_state(self, _widget, state):
+        self.bg_color = (0.17, 0.23, 0.32, 1) if state == "down" else (0.12, 0.15, 0.20, 1)
 
 
 class HomeScreen(MDScreen):
@@ -69,76 +77,37 @@ class HomeScreen(MDScreen):
         self.name = "home"
 
     def on_enter(self):
-        """Build UI when screen is entered for the first time."""
         if not self.children:
             self._build_ui()
 
     def _open_nav(self):
-        from kivymd.app import MDApp
         MDApp.get_running_app().nav_drawer.set_state("toggle")
 
     def _build_ui(self):
-        root = MDBoxLayout(orientation="vertical")
-
-        # Toolbar with menu button
-        toolbar = MDBoxLayout(
-            size_hint_y=None, height=dp(56),
-            md_bg_color=[0.12, 0.12, 0.15, 1],
-            padding=[dp(8), 0],
-        )
-        menu_btn = MDIconButton(
+        root = MDBoxLayout(orientation="vertical", md_bg_color=(0.07, 0.09, 0.12, 1))
+        toolbar = MDBoxLayout(size_hint_y=None, height=dp(48), padding=[dp(8), 0])
+        toolbar.add_widget(MDIconButton(
             icon="menu",
-            on_release=lambda x: self._open_nav(),
+            on_release=lambda *_: self._open_nav(),
             theme_icon_color="Custom",
-            icon_color=[1, 1, 1, 1],
-        )
-        toolbar.add_widget(menu_btn)
-        toolbar.add_widget(MDLabel(
-            text="E-Stim 2B Sound Generator",
-            font_style="H6",
-            halign="center",
+            icon_color=(0.96, 0.97, 1, 1),
         ))
-        toolbar.add_widget(MDBoxLayout(size_hint_x=None, width=dp(48)))
         root.add_widget(toolbar)
 
-        layout = MDBoxLayout(
-            orientation="vertical",
-            padding=dp(16),
-            spacing=dp(16),
+        scroll = ScrollView(do_scroll_x=False, always_overscroll=False)
+        content = MDBoxLayout(
+            orientation="vertical", adaptive_height=True, spacing=dp(14),
+            padding=[dp(16), 0, dp(16), dp(20)],
         )
+        header = MDBoxLayout(orientation="vertical", adaptive_height=True, spacing=dp(6))
+        header.add_widget(_wrapped_label("E-Stim 2B", "H5", (0.96, 0.97, 1, 1)))
+        header.add_widget(_wrapped_label(
+            tr("Erstelle & spiele individuelle Stimulationsmuster"), "Body2", (0.71, 0.76, 0.83, 1),
+        ))
+        content.add_widget(header)
 
-        # Header
-        header = MDLabel(
-            text="E-Stim 2B Sound Generator",
-            halign="center",
-            font_style="H5",
-            size_hint_y=None,
-            height=dp(60),
-            theme_text_color="Custom",
-            text_color=[0.3, 0.7, 1.0, 1.0],
-        )
-        layout.add_widget(header)
-
-        subtitle = MDLabel(
-            text="Erstelle & spiele individuelle Stimulationsmuster",
-            halign="center",
-            font_style="Body2",
-            size_hint_y=None,
-            height=dp(30),
-            theme_text_color="Custom",
-            text_color=[0.7, 0.7, 0.7, 1],
-        )
-        layout.add_widget(subtitle)
-
-        # Menu grid
-        grid = GridLayout(
-            cols=2,
-            spacing=dp(12),
-            padding=dp(8),
-        )
-
-        sm = self.manager
-
+        grid = GridLayout(cols=2, spacing=dp(10), size_hint_y=None, row_force_default=True)
+        grid.bind(minimum_height=grid.setter("height"))
         menu_items = [
             ("Generator", "sine-wave", "Wellenformen\nmanuell erstellen", "generator"),
             ("Session Builder", "playlist-music", "Sessions aus\nSegmenten bauen", "session_builder"),
@@ -147,11 +116,22 @@ class HomeScreen(MDScreen):
             ("Bibliothek", "folder-music", "Gespeicherte\nSessions verwalten", "library"),
             ("Einstellungen", "cog", "Audio & App\nkonfigurieren", "settings"),
         ]
+        def size_rows(*_):
+            grid.row_default_height = max(card.minimum_height for card in grid.children)
 
-        for title, icon, desc, screen in menu_items:
-            card = MenuCard(title, icon, desc, screen, sm)
+        for title, icon, description, screen in menu_items:
+            card = MenuCard(tr(title), icon, tr(description).replace("\n", " "), screen, self.manager)
             grid.add_widget(card)
+            card.bind(minimum_height=size_rows)
+        size_rows()
 
-        layout.add_widget(grid)
-        root.add_widget(layout)
+        content.add_widget(grid)
+        scroll.add_widget(content)
+
+        def update_scroll(*_):
+            scroll.do_scroll_y = content.height > scroll.height
+
+        content.bind(height=update_scroll)
+        scroll.bind(height=update_scroll)
+        root.add_widget(scroll)
         self.add_widget(root)

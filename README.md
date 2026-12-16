@@ -69,13 +69,36 @@ python main.py
 
 ### Android (APK bauen)
 
-```bash
-# Buildozer installieren
-pip install buildozer
+Verwende Python 3.12, JDK 17 und ein Android SDK mit den Command-line Tools.
+Setze `ANDROID_SDK_ROOT` auf dessen Installationspfad.
 
-# APK erstellen
-buildozer android debug
+```bash
+export PIP_CONSTRAINT="$PWD/packaging/android-build-constraints.txt"
+export PIP_BUILD_CONSTRAINT="$PIP_CONSTRAINT"
+pip install setuptools buildozer cython
+
+sdkmanager_path="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+"$sdkmanager_path" --sdk_root="$ANDROID_SDK_ROOT" \
+  'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
+APP_ANDROID_SDK_PATH="$ANDROID_SDK_ROOT" APP_ANDROID_SKIP_UPDATE=True buildozer android debug
 ```
+
+Bestehende lokale Buildozer-Builds benötigen für den Kivy-Grafikpatch einmal
+`buildozer android clean`. Führe danach den Build-Befehl erneut aus.
+
+Der Debug-Build ist für lokale Tests vorgesehen. GitHub Actions baut eine Release-APK und veröffentlicht sie erst nach erfolgreicher Signaturprüfung. Für die Signierung auf `main` braucht das Repository die Secrets `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS` und `ANDROID_RELEASE_KEY_PASSWORD`. Verwende für Folgeversionen denselben Release-Schlüssel.
+
+Android erlaubt kein Update von einer Debug-APK auf eine APK mit einem anderen Signaturschlüssel. Sichere vor der einmaligen Deinstallation der Debug-App die Sessions und WAV-Dateien, die du behalten willst.
+
+## Sprache und Android-Tests
+
+Die App folgt der Geräte- oder Systemsprache. Unter Android 13 und neuer kann in den Systemeinstellungen auch eine Sprache für die App ausgewählt werden. Verfügbar sind Deutsch, Englisch, Französisch, lateinamerikanisches Spanisch, brasilianisches Portugiesisch, Russisch und traditionelles Chinesisch. Bei einer anderen Systemsprache verwendet die App Englisch.
+
+Die GitHub-Actions-Matrix prüft Android ab API 24 bis API 37 einschließlich Android 16 QPR und der Android-17-Images mit 16-KiB-Speicherseiten. Pro Image startet ein Emulator ein separates Test-APK und prüft Navigation, System-Zurück, Session-Bearbeitung, Audioausgabe, WAV-Export und Wiedergabe aus der Bibliothek.
+Der Build prüft die Ausrichtung der 64-Bit-Bibliotheken für 16-KiB-Speicherseiten. Auf den 16-KiB-Images laufen die Tests mit deaktiviertem Kompatibilitätsmodus.
+Mit `python3 tests/android/matrix.py` lässt sich die Image-Liste ausgeben.
+
+`xvfb-run -a bash tests/check-layout.sh` prüft alle Ansichten und wichtige Dialoge bei 320 und 412 dp in allen sieben Sprachen. Mit `LAYOUT_SCREENSHOTS=build/layout` speichert der Lauf zusätzlich Screenshots.
 
 ## Abhängigkeiten
 

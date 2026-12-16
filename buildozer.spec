@@ -13,11 +13,11 @@ package.domain = org.estim2b
 source.dir = .
 
 # (list) Source files to include (let empty to include all the files)
-source.include_exts = py,png,jpg,kv,atlas,json
-source.exclude_dirs = sessions,exports,packaging,tests
+source.include_exts = py,png,jpg,kv,atlas,json,tsv,otf,txt
+source.exclude_dirs = sessions,exports,packaging,tests,playStore,build,dist,bin
 
 # (str) Application versioning
-version = 1.0.0
+version = 1.1.0
 
 # (list) Application requirements
 # Note: sounddevice is NOT included - Android uses AudioTrack via pyjnius instead
@@ -35,7 +35,8 @@ fullscreen = 0
 android.permissions = INTERNET,WRITE_EXTERNAL_STORAGE,READ_EXTERNAL_STORAGE,RECORD_AUDIO
 
 # (int) Target Android API
-android.api = 33
+android.api = 37
+android.release_artifact = apk
 
 # (int) Minimum API your APK / AAB will support.
 android.minapi = 24
@@ -45,13 +46,14 @@ android.sdk_path =
 android.skip_update = False
 
 # (str) Android NDK version to use
-android.ndk = 25b
+android.ndk = 28c
 
 # (str) The Android arch to build for
 android.archs = arm64-v8a,armeabi-v7a
 
 # (bool) Enable AndroidX support
 android.enable_androidx = True
+android.add_src = packaging/android_src
 
 # (str) python-for-android branch
 p4a.branch = develop
@@ -60,6 +62,7 @@ p4a.commit = 0635bc1e5f8a8502af1f304d8336df4b97926e08
 
 # (str) Local recipes directory (overrides p4a built-in recipes)
 p4a.local_recipes = %(source.dir)s/p4a_recipes
+p4a.hook = %(source.dir)s/packaging/android_build.py
 
 # (str) Bootstrap to use for android builds
 p4a.bootstrap = sdl2
@@ -76,6 +79,10 @@ p4a.bootstrap = sdl2
 # osx.kivy_version = 2.2.1
 
 [buildozer]
+
+bin_dir = bin
+# Keep existing r25b distributions out of the r28c build cache.
+build_dir = .buildozer/ndk28
 
 # (int) Log level (0 = error only, 1 = info, 2 = debug (with command output))
 log_level = 2

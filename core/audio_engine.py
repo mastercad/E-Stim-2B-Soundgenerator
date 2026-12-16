@@ -17,7 +17,7 @@ from importlib.util import find_spec
 from typing import Optional, Callable, Dict, Any
 from dataclasses import dataclass, field
 
-from .android_audio import create_audio_stream, is_android
+from .android_audio import BUFFERED_AUDIO_TRACK, create_audio_stream, is_android
 
 # PortAudio enumerates devices on import. Leave that to stream creation.
 HAS_AUDIO = find_spec("sounddevice") is not None or is_android()
@@ -201,6 +201,9 @@ class AudioEngine:
 
         # Threading
         self._lock = threading.Lock()
+        self._callback_lock = threading.Lock()
+        self._cleanup_lock = threading.Lock()
+        self._cleanup_pending = False
 
     def set_callbacks(
         self,
@@ -229,6 +232,7 @@ class AudioEngine:
         if self.state == EngineState.PLAYING:
             return
 
+        self._require_clean_transport()
         self._session = None
         self._session_renderer = None
         self._prev_params = None
@@ -248,6 +252,7 @@ class AudioEngine:
             raise RuntimeError("Kein Audio-Backend verfügbar. Installiere sounddevice: pip install sounddevice")
 
         self.stop()
+        self._require_clean_transport()
 
         renderer = SessionRenderer(session, self.sample_rate)
         if not renderer.sample_count:
@@ -259,7 +264,7 @@ class AudioEngine:
         self._session_overrides.clear()
         self._seek_fade_remaining = 0
         self._session_finished = False
-        self.live_params.update(master_volume=session.master_volume)
+        self.live_params.update(master_volume=session.output_gain)
         self._load_session_segment(renderer.segment_index(0))
         self._previous_session_mix = self.live_params.get_snapshot()
 
@@ -271,6 +276,7 @@ class AudioEngine:
         if not HAS_AUDIO:
             raise RuntimeError("Kein Audio-Backend verfügbar")
         self.stop()
+        self._require_clean_transport()
         source = wave.open(str(filepath), "rb")
         try:
             if source.getsampwidth() != 2 or source.getnchannels() not in (1, 2):
@@ -284,13 +290,17 @@ class AudioEngine:
             self._previous_session_mix = self.live_params.get_snapshot()
             self._start_stream()
         except Exception:
-            self._wav = None
-            source.close()
+            if self._wav is source:
+                self.stop()
+            else:
+                source.close()
             raise
         self._set_state(EngineState.PLAYING)
 
     def seek(self, position: float):
         """Seek on the rendered session timeline."""
+        if self._cleanup_pending:
+            return
         with self._lock:
             renderer = self._session_renderer
             if renderer is None:
@@ -352,17 +362,47 @@ class AudioEngine:
                 self._stream.start()
             self._set_state(EngineState.PLAYING)
 
+    def finish_playback(self):
+        """Drain the final block before resetting a completed session or WAV."""
+        stream = self._stream
+        if stream is not None and not self.audio_fault:
+            try:
+                stream.stop()
+            except Exception as error:
+                self._set_audio_fault(f"Audioausgabe konnte nicht beendet werden ({type(error).__name__})")
+            else:
+                self._stop_fade_samples = 0
+        self.stop()
+        return not self.audio_fault
+
     def stop(self):
         """Fade out an active stream and close it."""
         if self._stream:
             stream, self._stream = self._stream, None
-            if self.state == EngineState.PLAYING and self._stop_fade_samples is None:
+            if (self.state == EngineState.PLAYING and self._stop_fade_samples is None
+                    and not getattr(stream, "abort_on_stop", False)):
                 self._drain_output(stream)
             try:
                 stream.close()
             except Exception:
                 pass
 
+        with self._cleanup_lock:
+            if self._callback_lock.acquire(blocking=False):
+                try:
+                    self._reset_transport()
+                finally:
+                    self._callback_lock.release()
+            else:
+                self._cleanup_pending = True
+        self._set_state(EngineState.STOPPED)
+
+    def _require_clean_transport(self):
+        with self._cleanup_lock:
+            if self._cleanup_pending:
+                raise RuntimeError("Der vorherige Audioblock ist noch aktiv")
+
+    def _reset_transport(self):
         if self._wav is not None:
             self._wav.close()
             self._wav = None
@@ -371,7 +411,6 @@ class AudioEngine:
         self._session_renderer = None
         self._prev_tail = None
         self._stop_fade_samples = None
-        self._set_state(EngineState.STOPPED)
 
     def toggle_play_pause(self):
         """Toggle between play and pause."""
@@ -492,6 +531,23 @@ class AudioEngine:
         self._output_silent.set()
 
     def _audio_callback(self, outdata, frames, time_info, status):
+        self._callback_lock.acquire()
+        try:
+            if self._cleanup_pending:
+                outdata.fill(0)
+            else:
+                self._render_callback(outdata, frames, time_info, status)
+        finally:
+            with self._cleanup_lock:
+                try:
+                    if self._cleanup_pending:
+                        outdata.fill(0)
+                        self._reset_transport()
+                        self._cleanup_pending = False
+                finally:
+                    self._callback_lock.release()
+
+    def _render_callback(self, outdata, frames, time_info, status):
         """Latch a fault before submitting any further signal to the backend."""
         if getattr(status, "output_underflow", False) or getattr(status, "output_overflow", False):
             self._set_audio_fault(f"Audioausgabe unterbrochen ({status})")
@@ -505,7 +561,9 @@ class AudioEngine:
             faded_out = self._render_output(outdata, frames)
             if not np.isfinite(outdata).all():
                 self._set_audio_fault("Ungültige Werte im Audiosignal")
-            elif frames and perf_counter() - started > frames / self._output_rate:
+            # AudioTrack checks its actual underrun count before submitting the block.
+            elif (time_info is not BUFFERED_AUDIO_TRACK and frames
+                  and perf_counter() - started > frames / self._output_rate):
                 self._set_audio_fault("Zeitlimit der Audioberechnung überschritten")
         except Exception as error:
             self._set_audio_fault(f"Fehler in der Audioberechnung ({type(error).__name__})")

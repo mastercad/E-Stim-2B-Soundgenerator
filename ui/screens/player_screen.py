@@ -27,6 +27,8 @@ from core.modulation import ModulationType
 from core.audio_engine import AudioEngine, EngineState
 from core.session import Session
 from ui.widgets.waveform_display import WaveformDisplay
+from ui.i18n import tr
+from ui.signal_labels import modulation_name, waveform_name
 
 
 class PlayerScreen(MDScreen):
@@ -39,6 +41,8 @@ class PlayerScreen(MDScreen):
         self._session = None
         self._wav_info = None
         self._update_event = None
+        self._autoplay = None
+        self._return_screen = "home"
         self._built = False
         self._waveform_tick = 0  # Counter to throttle waveform display updates
         self._shown_segment = None
@@ -55,6 +59,10 @@ class PlayerScreen(MDScreen):
         from kivymd.app import MDApp
         MDApp.get_running_app().nav_drawer.set_state("toggle")
 
+    def on_pre_enter(self):
+        previous = self.manager.transition.screen_out
+        self._return_screen = previous.name if previous is not None else "home"
+
     def on_enter(self):
         if not self._built:
             self._build_ui()
@@ -63,6 +71,9 @@ class PlayerScreen(MDScreen):
         self._update_event = Clock.schedule_interval(self._update_ui, 1.0 / 10)
 
     def on_leave(self):
+        self._cancel_autoplay()
+        if not self._engine.is_stopped:
+            self._engine.stop()
         if self._update_event:
             self._update_event.cancel()
             self._update_event = None
@@ -78,12 +89,12 @@ class PlayerScreen(MDScreen):
         )
         back_btn = MDIconButton(
             icon="arrow-left",
-            on_release=lambda x: self._go_back(),
+            on_release=lambda x: self.go_back(),
             theme_icon_color="Custom", icon_color=[1, 1, 1, 1],
         )
         toolbar.add_widget(back_btn)
         toolbar.add_widget(MDLabel(
-            text="Player", font_style="H6", halign="center",
+            text=tr("Player"), font_style="H6", halign="center",
         ))
         menu_btn = MDIconButton(
             icon="menu",
@@ -114,9 +125,9 @@ class PlayerScreen(MDScreen):
             radius=[dp(8)],
         )
         self._session_name_label = MDLabel(
-            text="Keine Session geladen",
+            text=self._session.name if self._session else tr("Keine Session geladen"),
             font_style="Subtitle1",
-            size_hint_y=None, height=dp(25),
+            size_hint_y=None, height=dp(25), max_lines=1, shorten=True,
         )
         self._info_card.add_widget(self._session_name_label)
         self._segment_label = MDLabel(
@@ -124,7 +135,7 @@ class PlayerScreen(MDScreen):
             font_style="Caption",
             theme_text_color="Custom",
             text_color=[0.5, 0.5, 0.5, 1],
-            size_hint_y=None, height=dp(20),
+            size_hint_y=None, height=dp(20), max_lines=1, shorten=True,
         )
         self._info_card.add_widget(self._segment_label)
         content.add_widget(self._info_card)
@@ -194,11 +205,11 @@ class PlayerScreen(MDScreen):
         transport.add_widget(btn_box)
 
         # ─── Master Controls ─────────────────────────────
-        master_card = self._build_section("Master")
+        master_card = self._build_section(tr("Master"))
 
         # Volume
         vol_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        vol_box.add_widget(with_icon("volume-high", MDLabel(text="Lautstärke", font_style="Body2"),
+        vol_box.add_widget(with_icon("volume-high", MDLabel(text=tr("Lautstärke"), font_style="Body2"),
                                      size_hint_x=None, width=dp(116)))
         self._vol_slider = MDSlider(min=0, max=100, value=80, size_hint_x=0.5)
         self._vol_label = MDLabel(text="80%", size_hint_x=0.2, halign="right", font_style="Caption")
@@ -209,10 +220,10 @@ class PlayerScreen(MDScreen):
 
         # Balance
         bal_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        bal_box.add_widget(with_icon("scale-balance", MDLabel(text="Balance A/B", font_style="Body2"),
+        bal_box.add_widget(with_icon("scale-balance", MDLabel(text=tr("Balance A/B"), font_style="Body2"),
                                      size_hint_x=None, width=dp(116)))
         self._bal_slider = MDSlider(min=0, max=100, value=50, size_hint_x=0.5)
-        self._bal_label = MDLabel(text="Mitte", size_hint_x=0.2, halign="right", font_style="Caption")
+        self._bal_label = MDLabel(text=tr("Mitte"), size_hint_x=0.2, halign="right", font_style="Caption")
         self._bal_slider.bind(value=self._on_balance_change)
         bal_box.add_widget(self._bal_slider)
         bal_box.add_widget(self._bal_label)
@@ -222,13 +233,13 @@ class PlayerScreen(MDScreen):
 
         # ─── Live Channel A Controls ─────────────────────
         ch_a_card = self._build_section(
-            "Kanal A (linker Audioeingang)", icon="arrow-right", title_color=(.3, .6, 1, 1),
+            tr("Kanal A (Links)"), icon="arrow-right", title_color=(.3, .6, 1, 1),
         )
 
         # Frequency A
         fa_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        fa_box.add_widget(MDLabel(text="Frequenz", size_hint_x=0.25))
-        self._freq_a_slider = MDSlider(min=1, max=1000, value=80, size_hint_x=0.55)
+        fa_box.add_widget(MDLabel(text=tr("Frequenz"), size_hint_x=0.34))
+        self._freq_a_slider = MDSlider(min=1, max=1000, value=80, size_hint_x=0.46)
         self._freq_a_label = MDLabel(text="80 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._freq_a_slider.bind(value=lambda i, v: self._on_live_freq('a', v))
         fa_box.add_widget(self._freq_a_slider)
@@ -237,8 +248,8 @@ class PlayerScreen(MDScreen):
 
         # Amplitude A
         aa_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        aa_box.add_widget(MDLabel(text="Amplitude", size_hint_x=0.25))
-        self._amp_a_slider = MDSlider(min=0, max=100, value=70, size_hint_x=0.55)
+        aa_box.add_widget(MDLabel(text=tr("Amplitude"), size_hint_x=0.34))
+        self._amp_a_slider = MDSlider(min=0, max=100, value=70, size_hint_x=0.46)
         self._amp_a_label = MDLabel(text="70%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._amp_a_slider.bind(value=lambda i, v: self._on_live_amp('a', v))
         aa_box.add_widget(self._amp_a_slider)
@@ -247,13 +258,13 @@ class PlayerScreen(MDScreen):
 
         # Waveform A
         wa_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        wa_box.add_widget(MDLabel(text="Wellenform", size_hint_x=0.3))
+        wa_box.add_widget(MDLabel(text=tr("Wellenform"), size_hint_x=0.3))
         self._wf_a_btn = MDFlatButton(
-            text="Sine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            text=tr("Sinus"), size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
             theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         wf_items_a = [
-            {"text": wf.value.capitalize(), "viewclass": "OneLineListItem",
+            {"text": waveform_name(wf), "viewclass": "OneLineListItem",
              "on_release": lambda x=wf: self._on_live_waveform('a', x)}
             for wf in [WaveformType.SINE, WaveformType.SQUARE, WaveformType.TRIANGLE,
                        WaveformType.SAWTOOTH, WaveformType.PULSE]
@@ -265,13 +276,13 @@ class PlayerScreen(MDScreen):
 
         # Modulation A
         ma_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        ma_box.add_widget(MDLabel(text="Modulation", size_hint_x=0.3))
+        ma_box.add_widget(MDLabel(text=tr("Modulation"), size_hint_x=0.3))
         self._mod_a_btn = MDFlatButton(
-            text="Keine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            text=tr("Keine"), size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
             theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         mod_items_a = [
-            {"text": mt.value.upper() if mt.value != "none" else "Keine",
+            {"text": modulation_name(mt),
              "viewclass": "OneLineListItem",
              "on_release": lambda x=mt: self._on_live_mod('a', x)}
             for mt in ModulationType
@@ -283,8 +294,8 @@ class PlayerScreen(MDScreen):
 
         # Mod rate A
         mra_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        mra_box.add_widget(MDLabel(text="Mod Rate", size_hint_x=0.25, font_style="Caption"))
-        self._mrate_a_slider = MDSlider(min=1, max=100, value=10, size_hint_x=0.55)
+        mra_box.add_widget(MDLabel(text=tr("Mod Rate"), size_hint_x=0.34, font_style="Caption"))
+        self._mrate_a_slider = MDSlider(min=1, max=100, value=10, size_hint_x=0.46)
         self._mrate_a_label = MDLabel(text="1.0 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._mrate_a_slider.bind(value=lambda i, v: self._on_live_mod_rate('a', v))
         mra_box.add_widget(self._mrate_a_slider)
@@ -293,8 +304,8 @@ class PlayerScreen(MDScreen):
 
         # Mod depth A
         mda_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        mda_box.add_widget(MDLabel(text="Mod Tiefe", size_hint_x=0.25, font_style="Caption"))
-        self._mdepth_a_slider = MDSlider(min=0, max=100, value=50, size_hint_x=0.55)
+        mda_box.add_widget(MDLabel(text=tr("Mod Tiefe"), size_hint_x=0.34, font_style="Caption"))
+        self._mdepth_a_slider = MDSlider(min=0, max=100, value=50, size_hint_x=0.46)
         self._mdepth_a_label = MDLabel(text="50%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._mdepth_a_slider.bind(value=lambda i, v: self._on_live_mod_depth('a', v))
         mda_box.add_widget(self._mdepth_a_slider)
@@ -305,13 +316,13 @@ class PlayerScreen(MDScreen):
 
         # ─── Live Channel B Controls ─────────────────────
         ch_b_card = self._build_section(
-            "Kanal B (rechter Audioeingang)", icon="arrow-right", title_color=(1, .4, .4, 1),
+            tr("Kanal B (Rechts)"), icon="arrow-right", title_color=(1, .4, .4, 1),
         )
 
         # Frequency B
         fb_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        fb_box.add_widget(MDLabel(text="Frequenz", size_hint_x=0.25))
-        self._freq_b_slider = MDSlider(min=1, max=1000, value=80, size_hint_x=0.55)
+        fb_box.add_widget(MDLabel(text=tr("Frequenz"), size_hint_x=0.34))
+        self._freq_b_slider = MDSlider(min=1, max=1000, value=80, size_hint_x=0.46)
         self._freq_b_label = MDLabel(text="80 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._freq_b_slider.bind(value=lambda i, v: self._on_live_freq('b', v))
         fb_box.add_widget(self._freq_b_slider)
@@ -320,8 +331,8 @@ class PlayerScreen(MDScreen):
 
         # Amplitude B
         ab_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        ab_box.add_widget(MDLabel(text="Amplitude", size_hint_x=0.25))
-        self._amp_b_slider = MDSlider(min=0, max=100, value=70, size_hint_x=0.55)
+        ab_box.add_widget(MDLabel(text=tr("Amplitude"), size_hint_x=0.34))
+        self._amp_b_slider = MDSlider(min=0, max=100, value=70, size_hint_x=0.46)
         self._amp_b_label = MDLabel(text="70%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._amp_b_slider.bind(value=lambda i, v: self._on_live_amp('b', v))
         ab_box.add_widget(self._amp_b_slider)
@@ -330,13 +341,13 @@ class PlayerScreen(MDScreen):
 
         # Waveform B
         wb_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        wb_box.add_widget(MDLabel(text="Wellenform", size_hint_x=0.3))
+        wb_box.add_widget(MDLabel(text=tr("Wellenform"), size_hint_x=0.3))
         self._wf_b_btn = MDFlatButton(
-            text="Sine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            text=tr("Sinus"), size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
             theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         wf_items_b = [
-            {"text": wf.value.capitalize(), "viewclass": "OneLineListItem",
+            {"text": waveform_name(wf), "viewclass": "OneLineListItem",
              "on_release": lambda x=wf: self._on_live_waveform('b', x)}
             for wf in [WaveformType.SINE, WaveformType.SQUARE, WaveformType.TRIANGLE,
                        WaveformType.SAWTOOTH, WaveformType.PULSE]
@@ -348,13 +359,13 @@ class PlayerScreen(MDScreen):
 
         # Modulation B
         mb_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        mb_box.add_widget(MDLabel(text="Modulation", size_hint_x=0.3))
+        mb_box.add_widget(MDLabel(text=tr("Modulation"), size_hint_x=0.3))
         self._mod_b_btn = MDFlatButton(
-            text="Keine", size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
+            text=tr("Keine"), size_hint_x=0.7, md_bg_color=[0.2, 0.2, 0.25, 1],
             theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         mod_items_b = [
-            {"text": mt.value.upper() if mt.value != "none" else "Keine",
+            {"text": modulation_name(mt),
              "viewclass": "OneLineListItem",
              "on_release": lambda x=mt: self._on_live_mod('b', x)}
             for mt in ModulationType
@@ -366,8 +377,8 @@ class PlayerScreen(MDScreen):
 
         # Mod rate B
         mrb_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        mrb_box.add_widget(MDLabel(text="Mod Rate", size_hint_x=0.25, font_style="Caption"))
-        self._mrate_b_slider = MDSlider(min=1, max=100, value=10, size_hint_x=0.55)
+        mrb_box.add_widget(MDLabel(text=tr("Mod Rate"), size_hint_x=0.34, font_style="Caption"))
+        self._mrate_b_slider = MDSlider(min=1, max=100, value=10, size_hint_x=0.46)
         self._mrate_b_label = MDLabel(text="1.0 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._mrate_b_slider.bind(value=lambda i, v: self._on_live_mod_rate('b', v))
         mrb_box.add_widget(self._mrate_b_slider)
@@ -376,8 +387,8 @@ class PlayerScreen(MDScreen):
 
         # Mod depth B
         mdb_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        mdb_box.add_widget(MDLabel(text="Mod Tiefe", size_hint_x=0.25, font_style="Caption"))
-        self._mdepth_b_slider = MDSlider(min=0, max=100, value=50, size_hint_x=0.55)
+        mdb_box.add_widget(MDLabel(text=tr("Mod Tiefe"), size_hint_x=0.34, font_style="Caption"))
+        self._mdepth_b_slider = MDSlider(min=0, max=100, value=50, size_hint_x=0.46)
         self._mdepth_b_label = MDLabel(text="50%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._mdepth_b_slider.bind(value=lambda i, v: self._on_live_mod_depth('b', v))
         mdb_box.add_widget(self._mdepth_b_slider)
@@ -422,10 +433,12 @@ class PlayerScreen(MDScreen):
     # ─── Transport Controls ──────────────────────────────
 
     def _toggle_play(self, *args):
+        self._cancel_autoplay()
         if self._engine.is_playing:
             self._engine.pause()
             return
 
+        self._show_audio_status("")
         from kivymd.app import MDApp
         MDApp.get_running_app().stop_other_audio(self._engine)
         try:
@@ -439,18 +452,21 @@ class PlayerScreen(MDScreen):
                 self._engine.play_free()
         except Exception as error:
             self._engine.stop()
-            self._show_audio_status(f"Audioausgabe konnte nicht gestartet werden\n{error}")
+            self._show_audio_status(tr("Audioausgabe konnte nicht gestartet werden") + f"\n{error}")
 
     def _stop(self, *args):
+        self._cancel_autoplay()
         self._engine.stop()
+        if not self._built:
+            return
+        self._show_audio_status("")
         self._progress_bar.value = 0
         self._time_current.text = "00:00"
         self._waveform_display.clear_data()
 
-    def _go_back(self):
-        if self._engine.is_playing:
-            self._engine.stop()
-        self.manager.current = "home"
+    def go_back(self):
+        self._stop()
+        self.manager.current = self._return_screen
 
     # ─── Live Parameter Controls ─────────────────────────
 
@@ -461,7 +477,7 @@ class PlayerScreen(MDScreen):
     def _on_balance_change(self, instance, value):
         balance = (value - 50) / 50.0  # Convert 0-100 to -1.0 to 1.0
         if abs(balance) < 0.05:
-            self._bal_label.text = "Mitte"
+            self._bal_label.text = tr("Mitte")
         elif balance < 0:
             self._bal_label.text = f"A +{int(-balance * 100)}%"
         else:
@@ -483,14 +499,14 @@ class PlayerScreen(MDScreen):
     def _on_live_waveform(self, channel, waveform):
         btn = self._wf_a_btn if channel == 'a' else self._wf_b_btn
         menu = self._wf_a_menu if channel == 'a' else self._wf_b_menu
-        btn.text = waveform.value.capitalize()
+        btn.text = waveform_name(waveform)
         menu.dismiss()
         self._engine.set_waveform(channel, waveform)
 
     def _on_live_mod(self, channel, mod_type):
         btn = self._mod_a_btn if channel == 'a' else self._mod_b_btn
         menu = self._mod_a_menu if channel == 'a' else self._mod_b_menu
-        btn.text = mod_type.value.upper() if mod_type.value != "none" else "Keine"
+        btn.text = modulation_name(mod_type)
         menu.dismiss()
         self._engine.set_modulation(channel, mod_type)
 
@@ -540,17 +556,22 @@ class PlayerScreen(MDScreen):
             self._engine.stop()
             self._play_btn.icon = "play"
             self._waveform_display.clear_data()
-            self._show_audio_status(f"Wiedergabe gestoppt\n{self._engine.audio_fault}")
+            self._show_audio_status(tr("Wiedergabe gestoppt") + f"\n{self._engine.audio_fault}")
             return
         if self._engine.is_playing and self._audio_status.height:
             self._show_audio_status("")
 
         # Detect session end (flag set by audio callback thread)
         if self._engine.is_playing and getattr(self._engine, '_session_finished', False):
-            self._engine.stop()
+            finished = self._engine.finish_playback()
+            self._play_btn.icon = "play"
+            self._waveform_display.clear_data()
+            if not finished:
+                self._show_audio_status(tr("Wiedergabe gestoppt") + f"\n{self._engine.audio_fault}")
+                return
             self._progress_bar.value = 100
             self._time_current.text = self._time_total.text
-            self._segment_label.text = "WAV beendet" if self._wav_info else "Session beendet"
+            self._segment_label.text = tr("WAV beendet") if self._wav_info else tr("Session beendet")
             return
 
         # Update play button icon
@@ -569,7 +590,7 @@ class PlayerScreen(MDScreen):
             self._time_current.text = self._format_time(pos)
             self._time_total.text = self._format_time(total)
             if self._wav_info:
-                self._segment_label.text = "WAV-Audio"
+                self._segment_label.text = tr("WAV-Audio")
 
             # Update segment info
             seg = self._engine.current_segment
@@ -579,7 +600,7 @@ class PlayerScreen(MDScreen):
                 idx = self._engine._current_segment_idx
                 total_segs = len(self._session.segments)
                 self._segment_label.text = (
-                    f"Segment {idx + 1}/{total_segs}: {seg.name}"
+                    tr("Segment {number}", number=f"{idx + 1}/{total_segs}") + f": {seg.name}"
                 )
 
         # Update waveform display (only every 4th tick ≈ 2.5 FPS – visual only)
@@ -602,11 +623,9 @@ class PlayerScreen(MDScreen):
                 getattr(self, f"_mrate_{channel}_slider").value = params[f"mod_rate_{channel}"] * 10
                 getattr(self, f"_mdepth_{channel}_slider").value = params[f"mod_depth_{channel}"] * 100
                 waveform = params[f"waveform_{channel}"]
-                getattr(self, f"_wf_{channel}_btn").text = waveform.value.capitalize()
+                getattr(self, f"_wf_{channel}_btn").text = waveform_name(waveform)
                 modulation = params[f"mod_type_{channel}"]
-                getattr(self, f"_mod_{channel}_btn").text = (
-                    "Keine" if modulation == ModulationType.NONE else modulation.value.upper()
-                )
+                getattr(self, f"_mod_{channel}_btn").text = modulation_name(modulation)
         finally:
             self._showing_live_params = False
 
@@ -623,6 +642,25 @@ class PlayerScreen(MDScreen):
         return f"{minutes:02d}:{secs:02d}"
 
     # ─── Public API ─────────────────────────────────────
+
+    def _cancel_autoplay(self):
+        if self._autoplay is not None:
+            self._autoplay.cancel()
+            self._autoplay = None
+
+    def _schedule_autoplay(self):
+        self._cancel_autoplay()
+
+        def after_layout(_):
+            # Give Kivy a frame to lay out and draw the player before opening audio.
+            self._autoplay = Clock.schedule_once(play_if_visible, 0)
+
+        def play_if_visible(_):
+            self._autoplay = None
+            if self.manager is not None and self.manager.current_screen is self:
+                self._toggle_play()
+
+        self._autoplay = Clock.schedule_once(after_layout, 0)
 
     def _show_generator_controls(self, visible):
         if not self._built:
@@ -643,10 +681,10 @@ class PlayerScreen(MDScreen):
         self._wav_info = info
         self._show_generator_controls(False)
         self._session_name_label.text = info["name"]
-        self._segment_label.text = "WAV-Audio"
+        self._segment_label.text = tr("WAV-Audio")
         self._time_total.text = info["duration"]
         self._waveform_display.clear_data()
-        self._toggle_play()
+        self._schedule_autoplay()
 
     def load_and_play(self, session: Session):
         """Load a session and start playing."""
@@ -662,16 +700,11 @@ class PlayerScreen(MDScreen):
             self._time_total.text = self._format_time(session.rendered_duration)
             self._segment_label.text = f"{len(session.segments)} Segmente"
 
-        try:
-            from kivymd.app import MDApp
-            MDApp.get_running_app().stop_other_audio(self._engine)
-            self._engine.play_session(session)
-        except Exception as error:
-            if self._built:
-                self._show_audio_status(f"Audioausgabe konnte nicht gestartet werden\n{error}")
+        self._schedule_autoplay()
 
     def load_session(self, session: Session):
         """Load a session without starting playback."""
+        self._cancel_autoplay()
         if self._wav_info and not self._engine.is_stopped:
             self._engine.stop()
         self._wav_info = None

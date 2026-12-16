@@ -6,7 +6,6 @@ from kivy.clock import Clock
 from kivy.metrics import dp
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
-from ui.widgets.icon_label import with_icon
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
@@ -15,6 +14,7 @@ from ui.widgets.card_container import CardBox
 from kivymd.uix.dialog import MDDialog
 
 from core.session import Session, SessionLibrary
+from ui.i18n import segment_count, tr
 
 
 class SessionListCard(CardBox):
@@ -41,23 +41,23 @@ class SessionListCard(CardBox):
         is_wav = self.session_info.get("kind") == "wav"
         info = MDBoxLayout(orientation="vertical")
         title = MDLabel(
-            text=self.session_info.get("name", "Unbenannt"),
+            text=self.session_info.get("name", tr("Unbenannt")),
             font_style="Subtitle1", size_hint_y=None, height=dp(25),
-            shorten=True, shorten_from="right",
+            shorten=True, shorten_from="right", max_lines=1,
         )
         info.add_widget(title)
-        category = "WAV" if is_wav else f"{self.session_info.get('segments', 0)} Segmente"
-        info.add_widget(with_icon("file-music-outline" if is_wav else "timer-outline", MDLabel(
+        category = "WAV" if is_wav else segment_count(self.session_info.get("segments", 0))
+        info.add_widget(MDLabel(
             text=f"{self.session_info.get('duration', '00:00')} · {category}",
             font_style="Caption", theme_text_color="Secondary",
-        ), size_hint_y=None, height=dp(24)))
+            size_hint_y=None, height=dp(30),
+        ))
         desc = self.session_info.get("description", "")
         if desc:
+            self.height = dp(98)
             info.add_widget(MDLabel(
-                text=desc[:60],
-                font_style="Caption",
-                theme_text_color="Custom",
-                text_color=[0.4, 0.4, 0.4, 1],
+                text=desc, shorten=True, shorten_from="right", max_lines=1,
+                font_style="Caption", theme_text_color="Secondary",
                 size_hint_y=None, height=dp(18),
             ))
         self.add_widget(info)
@@ -98,7 +98,7 @@ class LibraryScreen(MDScreen):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.name = "library"
-        self._library = SessionLibrary("sessions")
+        self._library = SessionLibrary()
         self._built = False
 
     def _open_nav(self):
@@ -127,7 +127,7 @@ class LibraryScreen(MDScreen):
         )
         toolbar.add_widget(back_btn)
         toolbar.add_widget(MDLabel(
-            text="Bibliothek", font_style="H6", halign="center",
+            text=tr("Bibliothek"), font_style="H6", halign="center",
         ))
         refresh_btn = MDIconButton(
             icon="refresh",
@@ -167,13 +167,12 @@ class LibraryScreen(MDScreen):
 
         if not sessions:
             self._list.add_widget(MDLabel(
-                text="Keine gespeicherten Sessions oder WAV-Dateien.\n\n"
+                text=tr("Keine gespeicherten Sessions oder WAV-Dateien.\n\n"
                      "Erstelle Sessions mit dem Generator\n"
-                     "oder Auto-Generator.",
+                     "oder Auto-Generator."),
                 halign="center",
                 font_style="Body1",
-                theme_text_color="Custom",
-                text_color=[0.5, 0.5, 0.5, 1],
+                theme_text_color="Secondary",
                 size_hint_y=None,
                 height=dp(120),
             ))
@@ -215,15 +214,15 @@ class LibraryScreen(MDScreen):
     def _confirm_delete(self, info):
         """Show delete confirmation dialog."""
         dialog = MDDialog(
-            title="WAV-Datei löschen?" if info.get("kind") == "wav" else "Session löschen?",
-            text=f"'{info.get('name', 'Unbenannt')}' wirklich löschen?",
+            title=tr("WAV-Datei löschen?") if info.get("kind") == "wav" else tr("Session löschen?"),
+            text=tr("„{name}“ wirklich löschen?", name=info.get("name", tr("Unbenannt"))),
             buttons=[
                 MDFlatButton(
-                    text="Abbrechen",
+                    text=tr("Abbrechen"),
                     on_release=lambda x: dialog.dismiss(),
                 ),
                 MDRaisedButton(
-                    text="Löschen",
+                    text=tr("Löschen"),
                     md_bg_color=[0.8, 0.2, 0.2, 1],
                     on_release=lambda x: self._delete_session(info, dialog),
                 ),

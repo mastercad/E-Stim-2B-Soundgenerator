@@ -7,6 +7,7 @@ from kivy.properties import NumericProperty, StringProperty, ObjectProperty
 from kivymd.uix.label import MDLabel
 from kivymd.uix.slider import MDSlider
 from kivymd.uix.card import MDCard
+from ui.i18n import tr
 
 
 class ChannelStrip(MDCard):
@@ -14,7 +15,7 @@ class ChannelStrip(MDCard):
     A single channel control strip with amplitude and frequency controls.
     """
 
-    channel_name = StringProperty("Kanal A")
+    channel_name = StringProperty(tr("Kanal A"))
     channel_id = StringProperty("a")
     amplitude = NumericProperty(0.7)
     frequency = NumericProperty(80.0)
@@ -49,7 +50,7 @@ class ChannelStrip(MDCard):
         # Amplitude
         amp_box = BoxLayout(orientation="horizontal", size_hint_y=None, height="50dp")
         amp_box.add_widget(MDLabel(
-            text="Amplitude", size_hint_x=0.3,
+            text=tr("Amplitude"), size_hint_x=0.3,
             font_style="Caption", halign="left"
         ))
         self.amp_slider = MDSlider(
@@ -69,7 +70,7 @@ class ChannelStrip(MDCard):
         # Frequency
         freq_box = BoxLayout(orientation="horizontal", size_hint_y=None, height="50dp")
         freq_box.add_widget(MDLabel(
-            text="Frequenz", size_hint_x=0.3,
+            text=tr("Frequenz"), size_hint_x=0.3,
             font_style="Caption", halign="left"
         ))
         self.freq_slider = MDSlider(

@@ -1,0 +1,9 @@
+E-Stim 2B Sound Generator
+
+Créez et lisez des motifs de stimulation stéréo, puis exportez-les en WAV.
+
+Créez des signaux audio stéréo personnalisés pour l’entrée audio du E-Stim 2B, un appareil d’électrostimulation érotique. Le signal gauche commande le canal A et le signal droit, le canal B.
+
+Réglez la forme d’onde, la fréquence, l’amplitude et la modulation de chaque canal. Assemblez des segments et des transitions dans l’éditeur ou générez une session à partir de vos réglages. Le lecteur permet de lire les sessions et d’ajuster les paramètres de lecture.
+
+Les sessions et les fichiers WAV stéréo sont enregistrés localement et accessibles dans la bibliothèque.

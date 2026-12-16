@@ -1,0 +1,9 @@
+E-Stim 2B Sound Generator
+
+Create, play and save stereo stimulation patterns as WAV files.
+
+Create custom stereo audio signals for the audio input of the E-Stim 2B, a device for erotic electrostimulation. The left audio channel controls channel A and the right channel controls channel B.
+
+Set the waveform, frequency, amplitude and modulation for each channel. Combine segments and transitions in the session builder, or generate a session from your settings. Use the player to listen to sessions and adjust playback parameters.
+
+Save sessions and stereo WAV files locally. Both are available in the library.

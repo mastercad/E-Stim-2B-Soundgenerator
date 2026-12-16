@@ -1,0 +1,9 @@
+E-Stim 2B Sound Generator
+
+Stereo-Stimulationsmuster erstellen, abspielen und als WAV speichern.
+
+Erstelle individuelle Stereo-Audiosignale für den Audioeingang des E-Stim 2B, eines Geräts zur erotischen Elektrostimulation. Der linke Audiokanal steuert Kanal A, der rechte Kanal B.
+
+Stelle Wellenform, Frequenz, Amplitude und Modulation für beide Kanäle ein. Kombiniere Segmente und Übergänge im Session Builder oder lasse den Auto-Generator anhand deiner Einstellungen eine Session erstellen. Im Player kannst du Sessions wiedergeben und die Wiedergabeparameter anpassen.
+
+Speichere Sessions und Stereo-WAV-Dateien lokal. Die Bibliothek führt beide Dateitypen zusammen.

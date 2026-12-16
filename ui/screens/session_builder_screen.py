@@ -13,9 +13,7 @@ from uuid import uuid4
 
 from kivy.clock import Clock
 from kivy.core.window import Window
-from kivy.uix.scrollview import ScrollView
 from kivy.metrics import dp
-from ui.widgets.action_button import CompactIconButton
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
 from ui.widgets.icon_label import with_icon
@@ -38,6 +36,8 @@ from core.save_names import named_path, suggest_name
 from ui.widgets.save_dialog import ask_save_name
 from core.patterns import PatternSegment, ChannelConfig, TransitionType, create_preset_patterns
 from core.session import Session, SessionLibrary
+from ui.i18n import decimal, segment_count, tr
+from ui.signal_labels import modulation_name, waveform_name
 
 
 _TRANSITION_NAMES = {
@@ -128,13 +128,13 @@ class SegmentCard(CardBox):
         # Info row
         info = MDBoxLayout(size_hint_y=None, height=dp(24))
         info.add_widget(MDLabel(
-            text=f"A: {self.segment.channel_a.waveform.value} @ {self.segment.channel_a.frequency:.0f}Hz",
+            text=f"A: {waveform_name(self.segment.channel_a.waveform)} @ {self.segment.channel_a.frequency:.0f}Hz",
             font_style="Caption",
             theme_text_color="Custom",
             text_color=[0.3, 0.6, 1.0, 0.8],
         ))
         info.add_widget(MDLabel(
-            text=f"B: {self.segment.channel_b.waveform.value} @ {self.segment.channel_b.frequency:.0f}Hz",
+            text=f"B: {waveform_name(self.segment.channel_b.waveform)} @ {self.segment.channel_b.frequency:.0f}Hz",
             font_style="Caption",
             theme_text_color="Custom",
             text_color=[1.0, 0.4, 0.4, 0.8],
@@ -142,13 +142,13 @@ class SegmentCard(CardBox):
         self.add_widget(info)
 
         # Transition info
-        transition = _TRANSITION_NAMES[self.segment.transition]
-        seconds = f"{self.segment.transition_duration:g}".replace(".", ",")
+        transition = tr(_TRANSITION_NAMES[self.segment.transition])
+        seconds = decimal(f"{self.segment.transition_duration:g}")
         trans_text = f"{transition} ({seconds} s)"
         if self.segment.channel_sequence:
-            trans_text += " | A/B-Wechsel"
+            trans_text += " | " + tr("A/B-Wechsel")
         if self.segment.modulation_a.mod_type != ModulationType.NONE:
-            trans_text += f" | Mod: {self.segment.modulation_a.mod_type.value}"
+            trans_text += f" | {modulation_name(self.segment.modulation_a.mod_type)}"
         self.add_widget(with_icon("arrow-right", MDLabel(
             text=trans_text,
             font_style="Caption",
@@ -166,8 +166,8 @@ class SessionBuilderScreen(MDScreen):
         self._engine = AudioEngine(stream_factory=stream_factory)
         self._preview_event = None
         self._preview_segment_id = None
-        self._session = Session(name="Neue Session")
-        self._library = SessionLibrary("sessions")
+        self._session = Session(name=tr("Neue Session"))
+        self._library = SessionLibrary()
         self._presets = create_preset_patterns()
         self._built = False
 
@@ -201,8 +201,8 @@ class SessionBuilderScreen(MDScreen):
         )
         toolbar.add_widget(back_btn)
         toolbar.add_widget(MDLabel(
-            text="Session Builder",
-            font_style="H6", halign="center",
+            text=tr("Sessions"),
+            font_style="Subtitle1", halign="center", max_lines=1, shorten=True,
         ))
         self._preview_btn = MDIconButton(
             icon="play", on_release=lambda *_: self._preview(), disabled=True,
@@ -238,7 +238,7 @@ class SessionBuilderScreen(MDScreen):
         name_box = MDBoxLayout(size_hint_y=None, height=dp(40))
         self._name_field = MDTextField(
             text=self._session.name,
-            hint_text="Sessionname",
+            hint_text=tr("Sessionname"),
             mode="rectangle",
             size_hint_x=0.7,
         )
@@ -273,23 +273,22 @@ class SessionBuilderScreen(MDScreen):
         )
 
         add_btn = MDRaisedButton(
-            text="+ Segment",
+            text=tr("+ Segment"), size_hint_x=1, padding=[dp(6), 0],
             md_bg_color=[0.2, 0.5, 0.2, 1],
             on_release=self._add_segment,
         )
         bottom.add_widget(add_btn)
 
         self._preset_btn = MDRaisedButton(
-            text="Vorlagen",
+            text=tr("Vorlagen"), size_hint_x=1, padding=[dp(6), 0],
             md_bg_color=[0.3, 0.3, 0.5, 1],
             on_release=self._show_presets,
         )
         bottom.add_widget(self._preset_btn)
 
-        export_btn = CompactIconButton(
-            text="WAV exportieren", icon="content-save",
-            theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
-            theme_text_color="Custom", text_color=(1, 1, 1, 1), padding=[dp(8), 0],
+        export_btn = MDRaisedButton(
+            text=tr("Export"), size_hint_x=1, padding=[dp(6), 0],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
             md_bg_color=[0.2, 0.4, 0.8, 1],
             on_release=self._export_wav,
         )
@@ -309,7 +308,7 @@ class SessionBuilderScreen(MDScreen):
 
         if not self._session.segments:
             self._segment_list.add_widget(MDLabel(
-                text="Keine Segmente.\nErstelle ein Segment oder übernimm eines aus den Vorlagen.",
+                text=tr("Keine Segmente.\nErstelle ein Segment oder übernimm eines aus den Vorlagen."),
                 halign="center",
                 font_style="Body2",
                 theme_text_color="Custom",
@@ -337,7 +336,7 @@ class SessionBuilderScreen(MDScreen):
     def _add_segment(self, *args):
         """Add a new default segment."""
         segment = PatternSegment(
-            name=f"Segment {len(self._session.segments) + 1}",
+            name=tr("Segment {number}", number=len(self._session.segments) + 1),
             duration=15.0,
         )
         self._session.add_segment(segment)
@@ -354,22 +353,22 @@ class SessionBuilderScreen(MDScreen):
         self._preset_menu.open()
 
     def _show_presets(self, *args):
-        entries = [("Aus gespeicherter Session", self._show_source_sessions)]
-        entries.extend((preset.name, lambda key=key: self._add_preset(key))
+        entries = [(tr("Aus gespeicherter Session"), self._show_source_sessions)]
+        entries.extend((tr(preset.name), lambda key=key: self._add_preset(key))
                        for key, preset in self._presets.items())
         self._open_template_menu(entries)
 
     def _show_source_sessions(self):
         saved = self._library.list_sessions()
-        entries = [("Zurück zu Vorlagen", self._show_presets)]
+        entries = [(tr("Zurück zu Vorlagen"), self._show_presets)]
         if saved:
             entries.extend(
-                (f"{info['name']} · {info['segments']} Segmente",
+                (f"{info['name']} · {segment_count(info['segments'])}",
                  lambda filename=info["filename"]: self._show_source_segments(filename))
                 for info in saved if info["segments"]
             )
         if len(entries) == 1:
-            self._set_preview_status("Keine gespeicherten Sessions mit Segmenten")
+            self._set_preview_status(tr("Keine gespeicherten Sessions mit Segmenten"))
         self._open_template_menu(entries)
 
     def _show_source_segments(self, filename):
@@ -377,10 +376,10 @@ class SessionBuilderScreen(MDScreen):
             source = self._library.load_session(filename)
         except (OSError, ValueError, KeyError) as error:
             self._preset_menu.dismiss()
-            self._set_preview_status(f"Session konnte nicht geladen werden: {error}")
+            self._set_preview_status(tr("Session konnte nicht geladen werden") + f": {error}")
             return
 
-        entries = [("Andere Session wählen", self._show_source_sessions)]
+        entries = [(tr("Andere Session wählen"), self._show_source_sessions)]
         entries.extend(
             (f"{index}. {segment.name} · {segment.duration:.1f} s",
              lambda item=segment: self._append_template(item, source))
@@ -396,6 +395,8 @@ class SessionBuilderScreen(MDScreen):
             self._preset_menu.dismiss()
         new_segment = deepcopy(segment)
         new_segment.id = uuid4().hex[:8]
+        if source is None:
+            new_segment.name = tr(new_segment.name)
         if source is not None:
             if new_segment.smooth_handoffs is None:
                 new_segment.smooth_handoffs = source.smooth_handoffs
@@ -438,9 +439,9 @@ class SessionBuilderScreen(MDScreen):
         try:
             self._engine.play_session(snapshot)
         except (RuntimeError, ValueError, OSError) as error:
-            self._set_preview_status(f"Probehören fehlgeschlagen: {error}")
+            self._set_preview_status(tr("Probehören fehlgeschlagen") + f": {error}")
             return
-        self._set_preview_status(f"Probehören: {segment.name}" if segment else "Probehören: gesamte Session")
+        self._set_preview_status(tr("Probehören: {name}", name=segment.name) if segment else tr("Probehören: gesamte Session"))
         self._update_preview_buttons()
         self._preview_event = Clock.schedule_interval(self._check_preview, .1)
 
@@ -449,7 +450,7 @@ class SessionBuilderScreen(MDScreen):
             fault = self._engine.audio_fault
             self._stop_playback()
             if fault:
-                self._set_preview_status(f"Wiedergabe gestoppt: {fault}")
+                self._set_preview_status(tr("Wiedergabe gestoppt") + f": {fault}")
 
     def _stop_playback(self):
         if self._preview_event is not None:
@@ -461,10 +462,7 @@ class SessionBuilderScreen(MDScreen):
         self._update_preview_buttons()
 
     def _open_segment_editor(self, title, content, save):
-        viewport = ScrollView(
-            size_hint_y=None, height=0, do_scroll_x=False,
-            scroll_type=["bars", "content"], bar_width=dp(4),
-        )
+        viewport = SliderFriendlyScrollView(size_hint_y=None, height=0)
         viewport.add_widget(content)
 
         def resize_form(*_):
@@ -478,8 +476,14 @@ class SessionBuilderScreen(MDScreen):
         dialog = SegmentEditorDialog(
             title=title, type="custom", content_cls=viewport,
             buttons=[
-                MDFlatButton(text="Abbrechen", on_release=lambda *_: dialog.dismiss()),
-                MDRaisedButton(text="Speichern", on_release=submit),
+                MDFlatButton(
+                    text=tr("Abbrechen"), theme_text_color="Custom", text_color=(1, 1, 1, 1),
+                    on_release=lambda *_: dialog.dismiss(),
+                ),
+                MDRaisedButton(
+                    text=tr("Speichern"), md_bg_color=(0.13, 0.39, 0.68, 1),
+                    theme_text_color="Custom", text_color=(1, 1, 1, 1), on_release=submit,
+                ),
             ],
         )
         dialog.update_width()
@@ -506,7 +510,7 @@ class SessionBuilderScreen(MDScreen):
         initial_duration = f"{segment.duration:.8g}"
         name_field = MDTextField(
             text=segment.name,
-            hint_text="Segmentname",
+            hint_text=tr("Segmentname"),
             mode="rectangle",
             size_hint_y=None,
             height=dp(48),
@@ -514,13 +518,13 @@ class SessionBuilderScreen(MDScreen):
         content.add_widget(name_field)
 
         # Duration (seconds → supports long segments)
-        dur_box = MDBoxLayout(size_hint_y=None, height=dp(48))
-        dur_box.add_widget(MDLabel(text="Dauer (Sek):", size_hint_x=0.35, font_style="Body2"))
+        dur_box = MDBoxLayout(size_hint_y=None, height=dp(60))
+        dur_box.add_widget(MDLabel(text=tr("Dauer (Sek)"), size_hint_x=0.48, font_style="Body2"))
         dur_field = MDTextField(
             text=initial_duration,
-            hint_text="Sekunden",
+            hint_text=tr("Sekunden"),
             mode="rectangle",
-            size_hint_x=0.65,
+            size_hint_x=0.52,
         )
         dur_box.add_widget(dur_field)
         content.add_widget(dur_box)
@@ -540,12 +544,12 @@ class SessionBuilderScreen(MDScreen):
             return True
 
         if segment.is_pause:
-            self._open_segment_editor("Pause bearbeiten", content, save_name_and_duration)
+            self._open_segment_editor(tr("Pause bearbeiten"), content, save_name_and_duration)
             return
 
         # ── Channel A ──
         content.add_widget(MDLabel(
-            text="Kanal A (Links)",
+            text=tr("Kanal A (Links)"),
             font_style="Caption",
             theme_text_color="Custom",
             text_color=[0.3, 0.6, 1.0, 1],
@@ -553,17 +557,17 @@ class SessionBuilderScreen(MDScreen):
         ))
 
         wf_a_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        wf_a_box.add_widget(MDLabel(text="Wellenform:", size_hint_x=0.35, font_style="Body2"))
+        wf_a_box.add_widget(MDLabel(text=tr("Wellenform"), size_hint_x=0.35, font_style="Body2"))
         wf_a_btn = MDFlatButton(
-            text=segment.channel_a.waveform.value.capitalize(),
+            text=waveform_name(segment.channel_a.waveform),
             size_hint_x=0.65,
             md_bg_color=[0.2, 0.2, 0.25, 1],
             theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         _wf_a_choice = [segment.channel_a.waveform]
         wf_a_items = [
-            {"text": wf.value.capitalize(), "viewclass": "OneLineListItem",
-             "on_release": lambda x=wf: (wf_a_btn.__setattr__('text', x.value.capitalize()),
+            {"text": waveform_name(wf), "viewclass": "OneLineListItem",
+             "on_release": lambda x=wf: (wf_a_btn.__setattr__('text', waveform_name(x)),
                                          _wf_a_choice.__setitem__(0, x),
                                          wf_a_menu.dismiss())}
             for wf in WaveformType if wf not in [WaveformType.CHIRP, WaveformType.BURST]
@@ -574,7 +578,7 @@ class SessionBuilderScreen(MDScreen):
         content.add_widget(wf_a_box)
 
         freq_a_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        freq_a_box.add_widget(MDLabel(text="Frequenz:", size_hint_x=0.25, font_style="Body2"))
+        freq_a_box.add_widget(MDLabel(text=tr("Frequenz"), size_hint_x=0.35, font_style="Body2"))
         freq_a_slider = MDSlider(min=1, max=max(1000, segment.channel_a.frequency),
                                  value=segment.channel_a.frequency, size_hint_x=.55, hint=False)
         freq_a_lbl = MDLabel(text=f"{int(segment.channel_a.frequency)} Hz", size_hint_x=0.2, font_style="Caption", halign="right")
@@ -584,7 +588,7 @@ class SessionBuilderScreen(MDScreen):
         content.add_widget(freq_a_box)
 
         amp_a_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        amp_a_box.add_widget(MDLabel(text="Amplitude:", size_hint_x=0.25, font_style="Body2"))
+        amp_a_box.add_widget(MDLabel(text=tr("Amplitude"), size_hint_x=0.35, font_style="Body2"))
         amp_a_slider = MDSlider(min=0, max=100, value=segment.channel_a.amplitude * 100,
                                 size_hint_x=.55, hint=False)
         amp_a_lbl = MDLabel(text=f"{int(segment.channel_a.amplitude * 100)}%", size_hint_x=0.2, font_style="Caption", halign="right")
@@ -595,7 +599,7 @@ class SessionBuilderScreen(MDScreen):
 
         # ── Channel B ──
         content.add_widget(MDLabel(
-            text="Kanal B (Rechts)",
+            text=tr("Kanal B (Rechts)"),
             font_style="Caption",
             theme_text_color="Custom",
             text_color=[1.0, 0.4, 0.4, 1],
@@ -603,17 +607,17 @@ class SessionBuilderScreen(MDScreen):
         ))
 
         wf_b_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        wf_b_box.add_widget(MDLabel(text="Wellenform:", size_hint_x=0.35, font_style="Body2"))
+        wf_b_box.add_widget(MDLabel(text=tr("Wellenform"), size_hint_x=0.35, font_style="Body2"))
         wf_b_btn = MDFlatButton(
-            text=segment.channel_b.waveform.value.capitalize(),
+            text=waveform_name(segment.channel_b.waveform),
             size_hint_x=0.65,
             md_bg_color=[0.2, 0.2, 0.25, 1],
             theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         _wf_b_choice = [segment.channel_b.waveform]
         wf_b_items = [
-            {"text": wf.value.capitalize(), "viewclass": "OneLineListItem",
-             "on_release": lambda x=wf: (wf_b_btn.__setattr__('text', x.value.capitalize()),
+            {"text": waveform_name(wf), "viewclass": "OneLineListItem",
+             "on_release": lambda x=wf: (wf_b_btn.__setattr__('text', waveform_name(x)),
                                          _wf_b_choice.__setitem__(0, x),
                                          wf_b_menu.dismiss())}
             for wf in WaveformType if wf not in [WaveformType.CHIRP, WaveformType.BURST]
@@ -624,7 +628,7 @@ class SessionBuilderScreen(MDScreen):
         content.add_widget(wf_b_box)
 
         freq_b_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        freq_b_box.add_widget(MDLabel(text="Frequenz:", size_hint_x=0.25, font_style="Body2"))
+        freq_b_box.add_widget(MDLabel(text=tr("Frequenz"), size_hint_x=0.35, font_style="Body2"))
         freq_b_slider = MDSlider(min=1, max=max(1000, segment.channel_b.frequency),
                                  value=segment.channel_b.frequency, size_hint_x=.55, hint=False)
         freq_b_lbl = MDLabel(text=f"{int(segment.channel_b.frequency)} Hz", size_hint_x=0.2, font_style="Caption", halign="right")
@@ -634,7 +638,7 @@ class SessionBuilderScreen(MDScreen):
         content.add_widget(freq_b_box)
 
         amp_b_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        amp_b_box.add_widget(MDLabel(text="Amplitude:", size_hint_x=0.25, font_style="Body2"))
+        amp_b_box.add_widget(MDLabel(text=tr("Amplitude"), size_hint_x=0.35, font_style="Body2"))
         amp_b_slider = MDSlider(min=0, max=100, value=segment.channel_b.amplitude * 100,
                                 size_hint_x=.55, hint=False)
         amp_b_lbl = MDLabel(text=f"{int(segment.channel_b.amplitude * 100)}%", size_hint_x=0.2, font_style="Caption", halign="right")
@@ -645,17 +649,17 @@ class SessionBuilderScreen(MDScreen):
 
         # ── Transition ──
         trans_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        trans_box.add_widget(MDLabel(text="Übergang:", size_hint_x=0.35, font_style="Body2"))
+        trans_box.add_widget(MDLabel(text=tr("Übergang"), size_hint_x=0.35, font_style="Body2"))
         trans_btn = MDFlatButton(
-            text=_TRANSITION_NAMES[segment.transition],
-            size_hint_x=0.65,
+            text=tr(_TRANSITION_NAMES[segment.transition]),
+            font_size=dp(12), padding=[dp(4), 0], size_hint_x=0.65,
             md_bg_color=[0.2, 0.2, 0.25, 1],
             theme_text_color="Custom", text_color=(1, 1, 1, 1),
         )
         _trans_choice = [segment.transition]
         trans_items = [
-            {"text": _TRANSITION_NAMES[t], "viewclass": "OneLineListItem",
-             "on_release": lambda x=t: (trans_btn.__setattr__('text', _TRANSITION_NAMES[x]),
+            {"text": tr(_TRANSITION_NAMES[t]), "viewclass": "OneLineListItem",
+             "on_release": lambda x=t: (trans_btn.__setattr__('text', tr(_TRANSITION_NAMES[x])),
                                         _trans_choice.__setitem__(0, x),
                                         trans_menu.dismiss())}
             for t in TransitionType
@@ -665,11 +669,11 @@ class SessionBuilderScreen(MDScreen):
         trans_box.add_widget(trans_btn)
         content.add_widget(trans_box)
 
-        transition_row = MDBoxLayout(size_hint_y=None, height=dp(48))
-        transition_row.add_widget(MDLabel(text="Blenddauer (s)", size_hint_x=.45, font_style="Body2"))
+        transition_row = MDBoxLayout(size_hint_y=None, height=dp(60))
+        transition_row.add_widget(MDLabel(text=tr("Blenddauer (s)"), size_hint_x=.45, font_style="Caption"))
         initial_transition_duration = f"{segment.transition_duration:.8g}"
         transition_duration = MDTextField(
-            text=initial_transition_duration, hint_text="Sekunden", mode="rectangle",
+            text=initial_transition_duration, hint_text=tr("Sekunden"), mode="rectangle",
             size_hint_x=.55,
         )
         transition_row.add_widget(transition_duration)
@@ -698,7 +702,7 @@ class SessionBuilderScreen(MDScreen):
             segment.transition_duration = duration
             return True
 
-        self._open_segment_editor("Segment bearbeiten", content, save_changes)
+        self._open_segment_editor(tr("Segment bearbeiten"), content, save_changes)
 
     def _delete_segment(self, segment_id):
         """Delete a segment."""
@@ -731,8 +735,8 @@ class SessionBuilderScreen(MDScreen):
         from core.export import AudioExporter
 
         snapshot = Session.from_dict(self._session.to_dict())
-        style = snapshot.name if snapshot.name and snapshot.name != "Neue Session" else None
-        suggestion = suggest_name(snapshot.segments, style)
+        style = snapshot.name if snapshot.name and snapshot.name != tr("Neue Session") else None
+        suggestion = suggest_name(snapshot.segments, style, translate=tr)
 
         def write_file(name):
             path = named_path(self._library.sessions_dir, name, suffix)
@@ -743,7 +747,7 @@ class SessionBuilderScreen(MDScreen):
                 self._library.save_session(snapshot, path.name)
             return path
 
-        title = "WAV exportieren" if suffix == ".wav" else "Session speichern"
+        title = tr("WAV exportieren") if suffix == ".wav" else tr("Session speichern")
         ask_save_name(title, suggestion, write_file)
 
     def load_session(self, session: Session):

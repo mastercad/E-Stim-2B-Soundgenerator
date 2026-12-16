@@ -24,11 +24,11 @@ def _range(values, scale=1):
     return f"{lo:g}" if lo == hi else f"{lo:g}-{hi:g}"
 
 
-def suggest_name(segments, style=None):
+def suggest_name(segments, style=None, *, translate=str):
     """Describe the configured audio pattern, carrier, and modulation."""
     segments = [seg for seg in segments if not seg.is_pause]
     if not segments:
-        return style or "Session"
+        return style or translate("Session")
     channels = [ch for seg in segments for ch in (seg.channel_a, seg.channel_b)]
     effects = [mod for seg in segments for mod in (seg.modulation_a, seg.modulation_b)
                if mod.mod_type != ModulationType.NONE and mod.depth > 0]
@@ -42,12 +42,13 @@ def suggest_name(segments, style=None):
                 style = "Langsame Pegelwellen"
         else:
             style = "Wechselnde Modulation" if modes else "Gleichmäßiger Ton"
+        style = translate(style)
     frequencies = [ch.frequency for ch in channels]
     frequencies += [ch.end_frequency for ch in channels if ch.end_frequency is not None]
-    name = f"{style} - {_range(frequencies)} Hz - Pegel {_range([ch.amplitude for ch in channels], 100)} %"
+    name = f"{style} - {_range(frequencies)} Hz - {translate('Pegel')} {_range([ch.amplitude for ch in channels], 100)} %"
     if effects:
-        name += f" - Rate {_range([mod.rate for mod in effects])} Hz"
-        name += f" - Tiefe {_range([mod.depth for mod in effects], 100)} %"
+        name += f" - {translate('Rate')} {_range([mod.rate for mod in effects])} Hz"
+        name += f" - {translate('Tiefe')} {_range([mod.depth for mod in effects], 100)} %"
     return name
 
 

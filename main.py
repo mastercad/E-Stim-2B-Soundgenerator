@@ -15,6 +15,8 @@ Usage:
 
 import os
 import sys
+from collections import deque
+from time import monotonic
 
 # Ensure the project root is on the Python path
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +25,8 @@ if PROJECT_ROOT not in sys.path:
 
 # ─── Kivy Configuration (must be set before importing kivy) ──────────
 os.environ.setdefault("KIVY_LOG_LEVEL", "info")
+if "ANDROID_ARGUMENT" in os.environ:
+    os.environ.setdefault("SDL_ANDROID_TRAP_BACK_BUTTON", "1")
 
 from kivy.config import Config
 Config.set("graphics", "width", "420")
@@ -34,13 +38,19 @@ Config.set("input", "mouse", "mouse,multitouch_on_demand")
 
 # ─── KivyMD App ──────────────────────────────────────────────────────
 from kivy.lang import Builder
+from kivy.core.window import Window
+from kivy.uix.modalview import ModalView
 from kivy.uix.screenmanager import ScreenManager, NoTransition
+from kivy.utils import platform
 
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
+from kivymd.uix.button import MDFlatButton, MDRaisedButton
+from kivymd.uix.dialog import MDDialog
 from kivymd.uix.navigationdrawer import MDNavigationLayout, MDNavigationDrawer
 from kivymd.uix.list import OneLineIconListItem, IconLeftWidget
 from kivymd.uix.label import MDLabel
+from kivymd.uix.menu import MDDropdownMenu
 
 # Import screens
 from core.audio_output import SharedAudioOutput
@@ -51,6 +61,7 @@ from ui.screens.auto_generator_screen import AutoGeneratorScreen
 from ui.screens.player_screen import PlayerScreen
 from ui.screens.library_screen import LibraryScreen
 from ui.screens.settings_screen import SettingsScreen
+from ui.i18n import configure, configure_fonts, system_languages, tr
 
 
 class ContentNavigationDrawer(MDBoxLayout):
@@ -64,10 +75,14 @@ class EStimSoundGeneratorApp(MDApp):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._audio_output = SharedAudioOutput()
+        self._pending_android_backs = deque()
         self.title = "E-Stim 2B Sound Generator"
         self.icon = ""  # TODO: Add app icon
 
     def build(self):
+        configure(system_languages())
+        configure_fonts(self.theme_cls)
+
         # Theme configuration
         self.theme_cls.theme_style = "Dark"
         self.theme_cls.primary_palette = "Blue"
@@ -135,7 +150,7 @@ class EStimSoundGeneratorApp(MDApp):
             height="36dp",
         ))
         header.add_widget(MDLabel(
-            text="Sound Generator v1.0",
+            text="Sound Generator v1.1.0",
             font_style="Caption",
             theme_text_color="Custom",
             text_color=[0.5, 0.5, 0.5, 1],
@@ -146,13 +161,13 @@ class EStimSoundGeneratorApp(MDApp):
 
         # Navigation items
         nav_items = [
-            ("home", "home", "Startseite"),
-            ("generator", "sine-wave", "Generator"),
-            ("session_builder", "playlist-music", "Session Builder"),
-            ("auto_generator", "auto-fix", "Auto-Generator"),
-            ("player", "play-circle", "Player"),
-            ("library", "folder-music", "Bibliothek"),
-            ("settings", "cog", "Einstellungen"),
+            ("home", "home", tr("Startseite")),
+            ("generator", "sine-wave", tr("Generator")),
+            ("session_builder", "playlist-music", tr("Sessions")),
+            ("auto_generator", "auto-fix", tr("Auto-Generator")),
+            ("player", "play-circle", tr("Player")),
+            ("library", "folder-music", tr("Bibliothek")),
+            ("settings", "cog", tr("Einstellungen")),
         ]
 
         from kivymd.uix.list import MDList
@@ -190,7 +205,6 @@ class EStimSoundGeneratorApp(MDApp):
     def _ensure_directories(self):
         """Create required directories if they don't exist."""
         dirs = [
-            os.path.join(PROJECT_ROOT, "sessions"),
             os.path.join(PROJECT_ROOT, "presets"),
             os.path.join(PROJECT_ROOT, "assets"),
         ]
@@ -205,8 +219,78 @@ class EStimSoundGeneratorApp(MDApp):
                 stop = getattr(screen, "_stop_playback", engine.stop)
                 stop()
 
+    def on_start(self):
+        if platform == "android":
+            from ui.android_insets import configure_android_window
+
+            Window.bind(on_keyboard=self._on_android_keyboard)
+            configure_android_window(self._on_android_system_back)
+
+    def _on_android_keyboard(self, _window, key, *_args):
+        if key == 27:
+            self._dispatch_android_back("keyboard")
+            return True
+        return False
+
+    def _on_android_system_back(self):
+        self._dispatch_android_back("system")
+
+    def _dispatch_android_back(self, source):
+        now = monotonic()
+        pending = self._pending_android_backs
+        while pending and now - pending[0][1] >= .25:
+            pending.popleft()
+        # SDL's Escape and Android's Back callback can deliver the same press.
+        if pending and pending[0][0] != source:
+            pending.popleft()
+            return
+        pending.append((source, now))
+        self.navigate_back()
+
+    def navigate_back(self):
+        for widget in Window.children:
+            if isinstance(widget, MDDropdownMenu):
+                widget.dismiss()
+                return
+            if isinstance(widget, ModalView):
+                if widget.auto_dismiss:
+                    widget.dismiss()
+                return
+        if self.nav_drawer.status != "closed":
+            self.nav_drawer.set_state("close")
+        elif self.sm.current == "player":
+            self.sm.current_screen.go_back()
+        elif self.sm.current != "home":
+            self.sm.current = "home"
+        else:
+            self._confirm_exit()
+
+    def _confirm_exit(self):
+        def exit_app(*_):
+            dialog.dismiss()
+            self.stop()
+
+        dialog = MDDialog(
+            title=tr("App beenden?"),
+            auto_dismiss=False,
+            buttons=[
+                MDFlatButton(
+                    text=tr("Abbrechen"), theme_text_color="Custom", text_color=(1, 1, 1, 1),
+                    on_release=lambda *_: dialog.dismiss(),
+                ),
+                MDRaisedButton(
+                    text=tr("Beenden"), md_bg_color=(0.13, 0.39, 0.68, 1),
+                    theme_text_color="Custom", text_color=(1, 1, 1, 1),
+                    on_release=exit_app,
+                ),
+            ],
+        )
+        dialog.open()
+
     def on_stop(self):
         """Clean up when app closes."""
+        if platform == "android":
+            Window.unbind(on_keyboard=self._on_android_keyboard)
         # Stop any running audio engines in screens
         for screen in self.sm.screens:
             if hasattr(screen, '_engine') and screen._engine is not None:
@@ -220,7 +304,7 @@ class EStimSoundGeneratorApp(MDApp):
 def main():
     """Application entry point."""
     print("=" * 50)
-    print("  E-Stim 2B Sound Generator v1.0.0")
+    print("  E-Stim 2B Sound Generator v1.1.0")
     print("  Cross-Platform Audio Stimulation Tool")
     print("=" * 50)
     print()

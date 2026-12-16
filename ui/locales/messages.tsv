@@ -1,0 +1,246 @@
+de	en	fr	es-419	pt-BR	ru	zh-Hant
+Startseite	Home	Accueil	Inicio	Início	Главная	首頁
+Generator	Generator	Générateur	Generador	Gerador	Генератор	產生器
+Session Builder	Session builder	Éditeur de sessions	Editor de sesiones	Editor de sessões	Редактор сеансов	工作階段編輯器
+Auto-Generator	Auto generator	Générateur auto	Generador automático	Gerador automático	Автогенератор	自動產生器
+Player	Player	Lecteur	Reproductor	Reprodutor	Проигрыватель	播放器
+Bibliothek	Library	Bibliothèque	Biblioteca	Biblioteca	Библиотека	資料庫
+Einstellungen	Settings	Paramètres	Ajustes	Configurações	Настройки	設定
+App beenden?	Exit app?	Quitter l’application ?	¿Salir de la app?	Sair do aplicativo?	Выйти из приложения?	要結束應用程式嗎？
+Abbrechen	Cancel	Annuler	Cancelar	Cancelar	Отмена	取消
+Beenden	Exit	Quitter	Salir	Sair	Выйти	結束
+Erstelle & spiele individuelle Stimulationsmuster	Create and play custom stimulation patterns	Créez et lisez vos motifs de stimulation	Crea y reproduce patrones de estimulación	Crie e reproduza padrões de estimulação	Создавайте и воспроизводите свои схемы стимуляции	建立並播放自訂刺激模式
+Wellenformen\nmanuell erstellen	Create waveforms\nmanually	Créer des formes\nd’onde manuellement	Crea formas de onda\nmanualmente	Crie formas de onda\nmanualmente	Создавайте формы\nсигнала вручную	手動建立波形
+Sessions aus\nSegmenten bauen	Build sessions\nfrom segments	Assembler des\nsegments	Arma sesiones\ncon segmentos	Monte sessões\ncom segmentos	Собирайте сеансы\nиз сегментов	以片段組成工作階段
+Sessions\nautomatisch erzeugen	Generate sessions\nautomatically	Générer des sessions\nautomatiquement	Genera sesiones\nautomáticamente	Gere sessões\nautomaticamente	Генерируйте сеансы\nавтоматически	自動產生工作階段
+Sessions abspielen\n& live anpassen	Play and adjust\nsessions in real time	Lire et ajuster\nles sessions	Reproduce y ajusta\nsesiones en vivo	Reproduza e ajuste\nsessões ao vivo	Воспроизводите и\nнастраивайте сеансы	播放並即時調整工作階段
+Gespeicherte\nSessions verwalten	Manage saved\nsessions	Gérer les sessions\nenregistrées	Administra las\nsesiones guardadas	Gerencie as\nsessões salvas	Управляйте\nсохранёнными сеансами	管理已儲存的工作階段
+Audio & App\nkonfigurieren	Configure audio\nand the app	Régler le son et\nl’application	Configura el audio\ny la app	Configure o áudio\ne o aplicativo	Настройте звук\nи приложение	設定音訊與應用程式
+Keine Session geladen	No session loaded	Aucune session chargée	No hay una sesión cargada	Nenhuma sessão carregada	Сеанс не загружен	尚未載入工作階段
+Master	Master	Général	General	Geral	Общие	主控
+Lautstärke	Volume	Volume	Volumen	Volume	Громкость	音量
+Balance A/B	A/B balance	Balance A/B	Balance A/B	Balanço A/B	Баланс A/B	A/B 平衡
+Mitte	Center	Centre	Centro	Centro	Центр	置中
+Frequenz	Frequency	Fréquence	Frecuencia	Frequência	Частота	頻率
+Amplitude	Amplitude	Amplitude	Amplitud	Amplitude	Амплитуда	振幅
+Wellenform	Waveform	Forme d’onde	Forma de onda	Forma de onda	Форма сигнала	波形
+Modulation	Modulation	Modulation	Modulación	Modulação	Модуляция	調變
+Keine	None	Aucune	Ninguna	Nenhuma	Нет	無
+Mod Rate	Mod. rate	Fréq. mod.	Frec. mod.	Freq. mod.	Частота мод.	調變頻率
+Mod Tiefe	Mod. depth	Prof. mod.	Prof. mod.	Prof. mod.	Глубина мод.	調變深度
+Audioausgabe konnte nicht gestartet werden	Could not start audio output	Impossible de démarrer la sortie audio	No se pudo iniciar la salida de audio	Não foi possível iniciar a saída de áudio	Не удалось запустить вывод звука	無法啟動音訊輸出
+Wiedergabe gestoppt	Playback stopped	Lecture arrêtée	Reproducción detenida	Reprodução interrompida	Воспроизведение остановлено	播放已停止
+WAV beendet	WAV finished	Fichier WAV terminé	Terminó el WAV	Fim do WAV	Файл WAV завершён	WAV 播放完畢
+Session beendet	Session finished	Session terminée	Sesión finalizada	Sessão finalizada	Сеанс завершён	工作階段已結束
+WAV-Audio	WAV audio	Audio WAV	Audio WAV	Áudio WAV	Аудио WAV	WAV 音訊
+Direkt	Immediate	Directe	Inmediata	Imediata	Без перехода	直接切換
+Überblenden	Crossfade	Fondu enchaîné	Fundido cruzado	Fusão gradual	Перекр. затухание	交叉淡化
+Aus- und einblenden	Fade out and in	Fondu sortant et entrant	Fundido de salida y entrada	Fade de saída e entrada	Затухание и нарастание	淡出再淡入
+Neue Session	New session	Nouvelle session	Nueva sesión	Nova sessão	Новый сеанс	新工作階段
+Sessionname	Session name	Nom de la session	Nombre de la sesión	Nome da sessão	Название сеанса	工作階段名稱
+Vorlagen	Templates	Modèles	Plantillas	Modelos	Шаблоны	範本
+WAV exportieren	Export WAV	Exporter en WAV	Exportar WAV	Exportar WAV	Экспорт WAV	匯出 WAV
+Keine Segmente.\nErstelle ein Segment oder übernimm eines aus den Vorlagen.	No segments.\nCreate a segment or add one from a template.	Aucun segment.\nCréez un segment ou ajoutez-en un depuis un modèle.	No hay segmentos.\nCrea uno o agrégalo desde una plantilla.	Nenhum segmento.\nCrie um ou adicione um de um modelo.	Сегментов нет.\nСоздайте сегмент или добавьте его из шаблона.	沒有片段。\n請建立片段或從範本加入。
+Aus gespeicherter Session	From a saved session	Depuis une session enregistrée	Desde una sesión guardada	De uma sessão salva	Из сохранённого сеанса	從已儲存的工作階段加入
+Zurück zu Vorlagen	Back to templates	Retour aux modèles	Volver a las plantillas	Voltar aos modelos	Назад к шаблонам	返回範本
+Keine gespeicherten Sessions mit Segmenten	No saved sessions with segments	Aucune session enregistrée avec des segments	No hay sesiones guardadas con segmentos	Nenhuma sessão salva com segmentos	Нет сохранённых сеансов с сегментами	沒有包含片段的已儲存工作階段
+Session konnte nicht geladen werden	Could not load session	Impossible de charger la session	No se pudo cargar la sesión	Não foi possível carregar a sessão	Не удалось загрузить сеанс	無法載入工作階段
+Andere Session wählen	Choose another session	Choisir une autre session	Elige otra sesión	Escolher outra sessão	Выбрать другой сеанс	選擇其他工作階段
+Probehören fehlgeschlagen	Preview playback failed	Échec de la préécoute	No se pudo reproducir la vista previa	Falha ao reproduzir a prévia	Не удалось запустить прослушивание	無法試聽
+Probehören: gesamte Session	Previewing the entire session	Préécoute de toute la session	Escuchando la sesión completa	Ouvindo a sessão inteira	Прослушивание всего сеанса	試聽整個工作階段
+Probehören: {name}	Previewing {name}	Préécoute de {name}	Escuchando {name}	Ouvindo {name}	Прослушивание: {name}	試聽：{name}
+Speichern	Save	Enregistrer	Guardar	Salvar	Сохранить	儲存
+Segmentname	Segment name	Nom du segment	Nombre del segmento	Nome do segmento	Название сегмента	片段名稱
+Sekunden	Seconds	Secondes	Segundos	Segundos	Секунды	秒
+Pause bearbeiten	Edit pause	Modifier la pause	Editar pausa	Editar pausa	Изменить паузу	編輯暫停
+Kanal A (Links)	Channel A (left)	Canal A (gauche)	Canal A (izquierdo)	Canal A (esquerdo)	Канал A (левый)	A 聲道（左）
+Kanal B (Rechts)	Channel B (right)	Canal B (droite)	Canal B (derecho)	Canal B (direito)	Канал B (правый)	B 聲道（右）
+Übergang	Transition	Transition	Transición	Transição	Переход	轉場
+Segment bearbeiten	Edit segment	Modifier le segment	Editar segmento	Editar segmento	Изменить сегмент	編輯片段
+Session speichern	Save session	Enregistrer la session	Guardar sesión	Salvar sessão	Сохранить сеанс	儲存工作階段
+Audio	Audio	Audio	Audio	Áudio	Звук	音訊
+Sample Rate	Sample rate	Échantillonnage	Tasa de muestreo	Taxa de amostragem	Частота дискретизации	取樣率
+Buffer-Größe	Buffer size	Taille du tampon	Tamaño del búfer	Tamanho do buffer	Размер буфера	緩衝區大小
+Kleinerer Buffer = schnellere Reaktion, aber mehr CPU.\nEmpfohlen: 2048 für stabile Wiedergabe.	A smaller buffer responds faster and uses more CPU.\nUse 2048 for stable playback.	Un tampon plus petit réagit plus vite et sollicite davantage le processeur.\nUtilisez 2048 pour une lecture stable.	Un búfer menor responde más rápido y usa más CPU.\nUsa 2048 para una reproducción estable.	Um buffer menor responde mais rápido e usa mais CPU.\nUse 2048 para reprodução estável.	Меньший буфер ускоряет отклик и увеличивает нагрузку на процессор.\nДля стабильного звука рекомендуется 2048.	較小的緩衝區反應較快，也會提高處理器負載。\n建議使用 2048 以維持穩定播放。
+Sicherheit	Safety	Sécurité	Seguridad	Segurança	Безопасность	安全
+Sanfter Start (Fade-In)	Soft start (fade-in)	Démarrage progressif	Inicio gradual	Início gradual	Плавный запуск	柔和起始（淡入）
+Beginne immer mit niedriger Intensität!\nErhöhe die Amplitude schrittweise am E-Stim 2B Gerät.	Always start at low intensity.\nIncrease the amplitude gradually on the E-Stim 2B.	Commencez toujours à faible intensité.\nAugmentez progressivement l’amplitude sur le E-Stim 2B.	Empieza siempre con una intensidad baja.\nAumenta la amplitud poco a poco en el E-Stim 2B.	Comece sempre com intensidade baixa.\nAumente a amplitude gradualmente no E-Stim 2B.	Всегда начинайте с низкой интенсивности.\nПостепенно увеличивайте амплитуду на E-Stim 2B.	請一律從低強度開始。\n在 E-Stim 2B 裝置上逐步提高振幅。
+Export	Export	Exportation	Exportación	Exportação	Экспорт	匯出
+WAV Format	WAV format	Format WAV	Formato WAV	Formato WAV	Формат WAV	WAV 格式
+Speicherort	Storage location	Emplacement	Ubicación de archivos	Armazenamento	Место хранения	儲存位置
+App-Speicher · Bibliothek	App storage · Library	Stockage de l’app · Bibliothèque	Almacenamiento de la app · Biblioteca	Armazenamento do app · Biblioteca	Хранилище приложения · Библиотека	應用程式儲存空間 · 資料庫
+Info	About	À propos	Acerca de	Sobre	О приложении	關於
+Erstellt individuelle Audio-Stimulationsmuster\nfür das E-Stim 2B Elektrostimulationsgerät.	Creates custom audio stimulation patterns\nfor the E-Stim 2B electrostimulation device.	Crée des signaux audio personnalisés\npour l’appareil d’électrostimulation E-Stim 2B.	Crea patrones de audio personalizados\npara el dispositivo de electroestimulación E-Stim 2B.	Cria padrões de áudio personalizados\npara o aparelho de eletroestimulação E-Stim 2B.	Создаёт звуковые схемы для\nэлектростимулятора E-Stim 2B.	為 E-Stim 2B 電刺激裝置建立自訂音訊模式。
+Linker Audioeingang: E-Stim Kanal A	Left audio input: E-Stim channel A	Entrée audio gauche : canal A E-Stim	Entrada de audio izquierda: canal A de E-Stim	Entrada de áudio esquerda: canal A do E-Stim	Левый аудиовход: канал A E-Stim	左音訊輸入：E-Stim A 聲道
+Rechter Audioeingang: E-Stim Kanal B	Right audio input: E-Stim channel B	Entrée audio droite : canal B E-Stim	Entrada de audio derecha: canal B de E-Stim	Entrada de áudio direita: canal B do E-Stim	Правый аудиовход: канал B E-Stim	右音訊輸入：E-Stim B 聲道
+Unbenannt	Untitled	Sans titre	Sin título	Sem título	Без названия	未命名
+Keine gespeicherten Sessions oder WAV-Dateien.\n\nErstelle Sessions mit dem Generator\noder Auto-Generator.	No saved sessions or WAV files.\n\nCreate sessions with the generator or auto generator.	Aucune session ni aucun fichier WAV enregistré.\n\nCréez des sessions avec un générateur.	No hay sesiones ni archivos WAV guardados.\n\nCrea sesiones con el generador o el generador automático.	Nenhuma sessão ou arquivo WAV salvo.\n\nCrie sessões com o gerador ou o gerador automático.	Нет сохранённых сеансов или файлов WAV.\n\nСоздайте сеанс в генераторе или автогенераторе.	沒有已儲存的工作階段或 WAV 檔案。\n\n請用產生器建立工作階段。
+Fehler beim Laden	Could not load	Échec du chargement	Error al cargar	Erro ao carregar	Ошибка загрузки	載入失敗
+WAV-Datei löschen?	Delete WAV file?	Supprimer le fichier WAV ?	¿Eliminar el archivo WAV?	Excluir o arquivo WAV?	Удалить файл WAV?	要刪除 WAV 檔案嗎？
+Session löschen?	Delete session?	Supprimer la session ?	¿Eliminar la sesión?	Excluir a sessão?	Удалить сеанс?	要刪除工作階段嗎？
+„{name}“ wirklich löschen?	Delete “{name}”?	Supprimer « {name} » ?	¿Eliminar «{name}»?	Excluir “{name}”?	Удалить «{name}»?	要刪除「{name}」嗎？
+Löschen	Delete	Supprimer	Eliminar	Excluir	Удалить	刪除
+Fehler beim Löschen	Could not delete	Échec de la suppression	Error al eliminar	Erro ao excluir	Ошибка удаления	刪除失敗
+Entspannung	Relaxation	Relaxation	Relajación	Relaxamento	Расслабление	放鬆
+Rhythmisch	Rhythmic	Rythmique	Rítmico	Rítmico	Ритмичный	節奏
+Intensiv	Intense	Intense	Intenso	Intenso	Интенсивный	強烈
+Spielerisch	Playful	Ludique	Juguetón	Divertido	Игривый	趣味
+Meditation	Meditation	Méditation	Meditación	Meditação	Медитация	冥想
+Abenteuer	Adventure	Aventure	Aventura	Aventura	Приключение	冒險
+Mix	Mix	Mélange	Mezcla	Mistura	Смешанный	混合
+Sinus	Sine	Sinusoïde	Seno	Senoide	Синус	正弦波
+Rechteck	Square	Carrée	Cuadrada	Quadrada	Прямоугольная	方波
+Dreieck	Triangle	Triangle	Triangular	Triangular	Треугольная	三角波
+Sägezahn	Sawtooth	Dent de scie	Diente de sierra	Dente de serra	Пилообразная	鋸齒波
+Puls	Pulse	Impulsion	Pulso	Pulso	Импульс	脈衝
+Rauschen	Noise	Bruit	Ruido	Ruído	Шум	雜訊
+Gleitton	Frequency sweep	Balayage fréquentiel	Barrido de frecuencia	Varredura de frequência	Перестройка частоты	掃頻
+Impulsfolge	Burst	Salve	Ráfaga	Rajada	Пакет импульсов	脈衝串
+Langsame, sanfte Pulse	Slow, gentle pulses	Impulsions lentes et douces	Pulsos lentos y suaves	Pulsos lentos e suaves	Медленные мягкие импульсы	緩慢柔和的脈衝
+Fließende Wellen	Flowing waves	Ondes fluides	Ondas fluidas	Ondas fluidas	Плавные волны	流動波形
+Kurze und lange Pulse	Short and long pulses	Impulsions courtes et longues	Pulsos cortos y largos	Pulsos curtos e longos	Короткие и длинные импульсы	長短脈衝
+Versetzte Pulse	Offset pulses	Impulsions décalées	Pulsos desfasados	Pulsos defasados	Сдвинутые импульсы	錯開脈衝
+Wechselnde Akzente	Alternating accents	Accents alternés	Acentos alternados	Acentos alternados	Чередующиеся акценты	交替重音
+Pulse mit klaren Pausen	Pulses with distinct pauses	Impulsions avec pauses nettes	Pulsos con pausas marcadas	Pulsos com pausas nítidas	Импульсы с явными паузами	有明顯間隔的脈衝
+Stil	Style	Style	Estilo	Estilo	Стиль	風格
+Pegelverlauf	Level curve	Courbe de niveau	Curva de nivel	Curva de nível	Кривая уровня	音量曲線
+Automatisch	Automatic	Automatique	Automático	Automático	Авто	自動
+Pausensegmente einfügen	Insert pauses	Insérer des pauses	Insertar pausas	Inserir pausas	Вставить паузы	插入暫停片段
+Parameter	Parameters	Paramètres	Parámetros	Parâmetros	Параметры	參數
+Dauer	Duration	Durée	Duración	Duração	Время	長度
+Min. Intensität	Min. intensity	Intensité min.	Intensidad mín.	Intensidade mín.	Мин. уровень	最低強度
+Max. Intensität	Max. intensity	Intensité max.	Intensidad máx.	Intensidade máx.	Макс. уровень	最高強度
+Zufälligkeit	Randomness	Aléatoire	Aleatoriedad	Aleatoriedade	Случайность	隨機程度
+Kanal-Symmetrie	Channel symmetry	Symétrie des canaux	Simetría de canales	Simetria dos canais	Симметрия каналов	聲道對稱性
+Grenzen der Audio-Trägerfrequenz	Audio carrier frequency range	Plage de fréquences porteuses	Rango de frecuencia portadora	Faixa de frequência portadora	Диапазон несущих частот	音訊載波頻率範圍
+Min Hz	Min Hz	Min Hz	Mín. Hz	Mín. Hz	Мин. Гц	最低 Hz
+Max Hz	Max Hz	Max Hz	Máx. Hz	Máx. Hz	Макс. Гц	最高 Hz
+Vorschau	Preview	Aperçu	Vista previa	Prévia	Предпросмотр	預覽
+Generieren	Generate	Générer	Generar	Gerar	Создать	產生
+Abspielen	Play	Lire	Reproducir	Reproduzir	Играть	播放
+Anstieg	Rise	Montée	Subida	Subida	Рост	上升
+Abfall	Fall	Descente	Bajada	Descida	Спад	下降
+Wellen	Waves	Ondes	Ondas	Ondas	Волны	波浪
+Plateau	Plateau	Plateau	Meseta	Platô	Плато	平臺
+Zufall	Random	Aléatoire	Aleatorio	Aleatório	Случайно	隨機
+Stufen	Steps	Paliers	Escalones	Degraus	Ступени	階梯
+Anstieg mit Pausen	Rise with pauses	Montée avec pauses	Subida con pausas	Subida com pausas	Рост с паузами	帶停頓的上升
+Technische Details ausblenden	Hide technical details	Masquer les détails techniques	Ocultar detalles técnicos	Ocultar detalhes técnicos	Скрыть технические детали	隱藏技術細節
+Technische Details anzeigen	Show technical details	Afficher les détails techniques	Mostrar detalles técnicos	Mostrar detalhes técnicos	Показать технические детали	顯示技術細節
+Weitere {count} anzeigen	Show {count} more	Afficher {count} de plus	Mostrar {count} más	Mostrar mais {count}	Показать ещё {count}	再顯示 {count} 個
+{visible} von {total} Segmenten in der Vorschau	Previewing {visible} of {total} segments	{visible} segments sur {total} dans l’aperçu	Vista previa de {visible} de {total} segmentos	Prévia de {visible} de {total} segmentos	Предпросмотр: {visible} из {total} сегментов	預覽 {total} 個片段中的 {visible} 個
+Segmente	Segments	Segments	Segmentos	Segmentos	Сегменты	個片段
+Pulse mit leisen Zwischenphasen	Pulses with quiet intervals	Impulsions avec intervalles calmes	Pulsos con intervalos suaves	Pulsos com intervalos suaves	Импульсы с тихими интервалами	帶柔和間隔的脈衝
+Sanfter Einstieg	Soft start	Départ progressif	Inicio suave	Início suave	Плавное начало	柔和起始
+Gleichmäßiger Verlauf	Steady level	Niveau constant	Nivel constante	Nível constante	Постоянный уровень	穩定音量
+An- und Abschwellen	Rising and falling	Montées et descentes	Subidas y bajadas	Subidas e descidas	Нарастание и спад	漸強與漸弱
+Stereo und A/B-Wechsel	Stereo and A/B alternation	Stéréo et alternance A/B	Estéreo y alternancia A/B	Estéreo e alternância A/B	Стерео и чередование A/B	立體聲與 A/B 交替
+A/B-Wechsel	A/B alternation	Alternance A/B	Alternancia A/B	Alternância A/B	Чередование A/B	A/B 交替
+Kanal {channel}	Channel {channel}	Canal {channel}	Canal {channel}	Canal {channel}	Канал {channel}	{channel} 聲道
+{start} bis {end}	{start} to {end}	{start} à {end}	{start} a {end}	{start} a {end}	{start}–{end}	{start} 至 {end}
+WAV speichern	Save WAV	Enregistrer le WAV	Guardar WAV	Salvar WAV	Сохранить WAV	儲存 WAV
+Wellenform Generator	Waveform generator	Générateur d’ondes	Generador de ondas	Gerador de ondas	Генератор сигналов	波形產生器
+Kanäle verknüpfen	Link channels	Lier les canaux	Vincular canales	Vincular canais	Связать каналы	連結聲道
+Typ	Type	Type	Tipo	Tipo	Тип	類型
+Rate	Rate	Fréquence	Frecuencia	Frequência	Частота	頻率
+Tiefe	Depth	Profondeur	Profundidad	Profundidade	Глубина	深度
+Einmal ansteigen	Rise once	Montée unique	Subida única	Subida única	Однократный рост	單次上升
+Einmal abfallen	Fall once	Descente unique	Bajada única	Descida única	Однократный спад	單次下降
+Stoppen	Stop	Arrêter	Detener	Parar	Остановить	停止
+Generator Export	Generator export	Export du générateur	Exportación del generador	Exportação do gerador	Экспорт генератора	產生器匯出
+Dateiname	File name	Nom du fichier	Nombre del archivo	Nome do arquivo	Имя файла	檔名
+Bitte einen Dateinamen eingeben.	Enter a file name.	Saisissez un nom de fichier.	Ingresa un nombre de archivo.	Digite um nome de arquivo.	Введите имя файла.	請輸入檔名。
+Wird gespeichert …	Saving…	Enregistrement…	Guardando…	Salvando…	Сохранение…	儲存中…
+Datei konnte nicht gespeichert werden.	Could not save the file.	Impossible d’enregistrer le fichier.	No se pudo guardar el archivo.	Não foi possível salvar o arquivo.	Не удалось сохранить файл.	無法儲存檔案。
+Gespeichert	Saved	Enregistré	Guardado	Salvo	Сохранено	已儲存
+Dauer (Sek)	Duration (s)	Durée (s)	Duración (s)	Duração (s)	Время (с)	長度（秒）
+Blenddauer (s)	Fade duration (s)	Durée du fondu (s)	Duración del fundido (s)	Duração da fusão (s)	Длительность перехода (с)	淡化長度（秒）
+Min	min	min	min	min	мин	分
+Sek	s	s	s	s	с	秒
+Pause	Pause	Pause	Pausa	Pausa	Пауза	暫停
++ Segment	+ Segment	+ Segment	+ Segmento	+ Segmento	+ Сегмент	＋片段
+Max. Amplitude	Max. amplitude	Amplitude max.	Amplitud máx.	Amplitude máx.	Макс. ампл.	最大振幅
+Kanal A	Channel A	Canal A	Canal A	Canal A	Канал A	A 聲道
+Kanal B	Channel B	Canal B	Canal B	Canal B	Канал B	B 聲道
+Tremolo	Tremolo	Trémolo	Trémolo	Trêmulo	Тремоло	顫音
+Gruppenpuls	Grouped pulses	Impulsions groupées	Pulsos agrupados	Pulsos agrupados	Группы импульсов	群組脈衝
+Session-Stil	Session style	Style de session	Estilo de sesión	Estilo da sessão	Стиль сеанса	工作階段風格
+Segment {number}	Segment {number}	Segment {number}	Segmento {number}	Segmento {number}	Сегмент {number}	片段 {number}
+{count} Segment	{count} segment	{count} segment	{count} segmento	{count} segmento	{count} сегмент	{count} 個片段
+{count} Segmente	{count} segments	{count} segments	{count} segmentos	{count} segmentos	{count} сегментов	{count} 個片段
+Sanfter Puls	Gentle pulse	Impulsion douce	Pulso suave	Pulso suave	Мягкий импульс	柔和脈衝
+Rhythmische Wellen	Rhythmic waves	Ondes rythmiques	Ondas rítmicas	Ondas rítmicas	Ритмичные волны	節奏波形
+Scharfes Kribbeln	Sharp tingle	Picotement vif	Hormigueo intenso	Formigamento intenso	Резкое покалывание	強烈刺麻
+Tiefes Pochen	Deep throb	Pulsation profonde	Latido profundo	Pulsação profunda	Глубокая пульсация	深層脈動
+Aufsteigend	Rising	Montée	Ascendente	Ascendente	Нарастание	上升
+Stoßfeuer	Bursts	Salves	Ráfagas	Rajadas	Серии импульсов	連續脈衝
+Frequenz-Sweep	Frequency sweep	Balayage fréquentiel	Barrido de frecuencia	Varredura de frequência	Перестройка частоты	掃頻
+Asymmetrisch	Asymmetric	Asymétrique	Asimétrico	Assimétrico	Асимметричный	不對稱
+Pulsierend	Pulsating	Pulsé	Pulsante	Pulsante	Пульсация	脈動
+Wechselnde Tonhöhe	Varying pitch	Hauteur variable	Tono variable	Altura variável	Переменная высота тона	變動音高
+Wechselnde Pulsbreite	Varying pulse width	Largeur d’impulsion variable	Ancho de pulso variable	Largura de pulso variável	Переменная ширина импульса	變動脈衝寬度
+Rhythmischer Pegel	Rhythmic level	Niveau rythmique	Nivel rítmico	Nível rítmico	Ритмичный уровень	節奏音量
+Einmal ansteigend	Single rise	Montée unique	Subida única	Subida única	Однократный рост	單次上升
+Einmal abfallend	Single fall	Descente unique	Bajada única	Descida única	Однократный спад	單次下降
+Pulsgruppen	Pulse groups	Groupes d’impulsions	Grupos de pulsos	Grupos de pulsos	Группы импульсов	脈衝群組
+Langsame Pegelwellen	Slow level waves	Niveau à oscillation lente	Ondas lentas de nivel	Ondas lentas de nível	Медленные волны уровня	緩慢音量波形
+Wechselnde Modulation	Varying modulation	Modulation variable	Modulación variable	Modulação variável	Переменная модуляция	變動調變
+Gleichmäßiger Ton	Steady tone	Tonalité constante	Tono constante	Tom constante	Ровный тон	穩定音調
+Pegel	Level	Niveau	Nivel	Nível	Уровень	音量
+Session	Session	Session	Sesión	Sessão	Сеанс	工作階段
+Bitte einen Dateinamen eingeben	Enter a file name	Saisissez un nom de fichier	Ingresa un nombre de archivo	Digite um nome de arquivo	Введите имя файла	請輸入檔名
+Automatisch erstellt · {style}	Auto-generated · {style}	Génération automatique · {style}	Generación automática · {style}	Geração automática · {style}	Создано автоматически · {style}	自動產生 · {style}
+Einstimmung	Settling in	Mise en route	Preparación	Preparação	Настрой	暖身
+Sanfter Beginn	Gentle start	Départ doux	Inicio suave	Início suave	Мягкое начало	柔和開場
+Wärme	Warmth	Chaleur	Calidez	Calor	Тепло	溫暖
+Tiefe Entspannung	Deep relaxation	Relaxation profonde	Relajación profunda	Relaxamento profundo	Глубокое расслабление	深度放鬆
+Sanftes Gleiten	Gentle glide	Glissement doux	Deslizamiento suave	Deslize suave	Мягкое скольжение	柔和滑動
+Innere Ruhe	Inner calm	Calme intérieur	Calma interior	Calma interior	Внутренний покой	內在平靜
+Schweben	Floating	Flottaison	Flotación	Flutuação	Парение	漂浮
+Geborgenheit	Comfort	Réconfort	Confort	Conforto	Уют	舒適
+Ausklang	Winding down	Retour au calme	Vuelta a la calma	Volta à calma	Завершение	尾聲
+Aufwärmen	Warm-up	Échauffement	Calentamiento	Aquecimento	Разминка	熱身
+Erste Stufe	First step	Premier palier	Primer escalón	Primeiro degrau	Первая ступень	第一階段
+Zündung	Ignition	Allumage	Encendido	Ignição	Зажигание	啟動
+Steigerung	Increase	Intensification	Aumento	Aumento	Усиление	增強
+Volle Kraft	Full power	Pleine puissance	Máxima potencia	Potência máxima	Полная мощность	全力
+Druck	Pressure	Pression	Presión	Pressão	Давление	壓力
+Höhepunkt	Peak	Sommet	Punto máximo	Ápice	Пик	高峰
+Nachbeben	Aftershock	Réplique	Réplica	Réplica	Отголосок	餘震
+Letzte Welle	Final wave	Dernière onde	Última onda	Última onda	Последняя волна	最後一波
+Abkühlung	Cooldown	Retour au calme	Enfriamiento	Resfriamento	Остывание	冷卻
+Annäherung	Approach	Approche	Acercamiento	Aproximação	Приближение	接近
+Aufbau	Buildup	Montée progressive	Aumento gradual	Aumento gradual	Нарастание	逐步增強
+Rückzug	Retreat	Retrait	Retirada	Recuo	Отступление	退回
+Spannung	Tension	Tension	Tensión	Tensão	Напряжение	張力
+Erneuter Aufbau	Second buildup	Nouvelle montée	Segundo aumento	Novo aumento	Повторное нарастание	再次增強
+Überraschung	Surprise	Surprise	Sorpresa	Surpresa	Сюрприз	驚喜
+Nachlassen	Easing off	Relâchement	Descenso gradual	Redução gradual	Ослабление	減弱
+Finale	Finale	Final	Final	Final	Финал	終章
+Zentrierung	Centering	Centrage	Centrado	Centralização	Сосредоточение	置中
+Stille Kraft	Quiet strength	Force tranquille	Fuerza tranquila	Força tranquila	Тихая сила	靜謐力量
+Gleichmäßig	Steady	Constant	Constante	Constante	Ровный	平穩
+Erdung	Grounding	Ancrage	Conexión	Enraizamento	Заземление	安定
+Fokus	Focus	Concentration	Enfoque	Foco	Фокус	專注
+Weite	Openness	Ouverture	Amplitud	Amplitude	Простор	開闊
+Präsenz	Presence	Présence	Presencia	Presença	Присутствие	當下
+Harmonie	Harmony	Harmonie	Armonía	Harmonia	Гармония	和諧
+Auflösung	Resolution	Résolution	Resolución	Resolução	Разрешение	消散
+Aufbruch	Departure	Départ	Partida	Partida	Отправление	啟程
+Erkundung	Exploration	Exploration	Exploración	Exploração	Исследование	探索
+Entdeckung	Discovery	Découverte	Descubrimiento	Descoberta	Открытие	發現
+Strom	Current	Courant	Corriente	Corrente	Поток	流動
+Wendepunkt	Turning point	Tournant	Punto de inflexión	Ponto de virada	Переломный момент	轉折
+Neues Terrain	New terrain	Nouveau terrain	Terreno nuevo	Novo terreno	Новая местность	新領域
+Wildnis	Wilderness	Nature sauvage	Vida silvestre	Terra selvagem	Дикая природа	荒野
+Gipfel	Summit	Sommet	Cumbre	Cume	Вершина	山巔
+Heimkehr	Homecoming	Retour à la maison	Regreso a casa	Volta para casa	Возвращение домой	歸家
+Takt	Meter	Mesure	Compás	Compasso	Такт	節拍
+Groove	Groove	Groove	Groove	Groove	Грув	律動
+Beat	Beat	Battement	Pulso	Batida	Бит	拍點
+Flow	Flow	Fluidité	Flujo	Fluxo	Поток	流暢
+Rhythmus	Rhythm	Rythme	Ritmo	Ritmo	Ритм	節奏
+Trommel	Drum	Tambour	Tambor	Tambor	Барабан	鼓聲
+Synkope	Syncopation	Syncope	Síncopa	Síncope	Синкопа	切分音
+Crescendo	Crescendo	Crescendo	Crescendo	Crescendo	Крещендо	漸強
+Sessions	Sessions	Sessions	Sesiones	Sessões	Сеансы	工作階段

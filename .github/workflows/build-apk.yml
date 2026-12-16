@@ -1,6 +1,7 @@
 name: Build Android and Linux packages
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -11,11 +12,16 @@ permissions:
 
 jobs:
   build:
-    name: Build APK
+    name: Build Android APK (${{ matrix.package }})
     runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [release, emulator]
     env:
       PIP_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
       PIP_BUILD_CONSTRAINT: ${{ github.workspace }}/packaging/android-build-constraints.txt
+      APP_ANDROID_SKIP_UPDATE: "True"
 
     steps:
       - name: Checkout repository
@@ -59,7 +65,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .buildozer
-          key: buildozer-local-${{ runner.os }}-${{ hashFiles('buildozer.spec', 'packaging/android-build-constraints.txt') }}
+          key: buildozer-local-${{ runner.os }}-${{ matrix.package }}-${{ hashFiles('buildozer.spec', 'packaging/android-build-constraints.txt', 'p4a_recipes/**') }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -72,34 +78,40 @@ jobs:
           pip install --upgrade pip
           pip install setuptools buildozer cython
 
-      - name: Build APK with Buildozer
+      - name: Test Android audio writer
+        if: matrix.package == 'release'
+        run: bash tests/android/test-writer.sh
+
+      - name: Set up Android SDK
         run: |
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export APP_ANDROID_SDK_PATH="$RUNNER_TEMP/estim2b-android-sdk"
-          export APP_ANDROID_SKIP_UPDATE=True
-          mkdir -p "$APP_ANDROID_SDK_PATH/cmdline-tools"
-          cp -a "$ANDROID_HOME/cmdline-tools/latest/" "$APP_ANDROID_SDK_PATH/cmdline-tools/latest"
-          ln -s cmdline-tools/latest "$APP_ANDROID_SDK_PATH/tools"
-          sdkmanager_path="$APP_ANDROID_SDK_PATH/cmdline-tools/latest/bin/sdkmanager"
-          yes 2>/dev/null | "$sdkmanager_path" --sdk_root="$APP_ANDROID_SDK_PATH" --licenses
-          "$sdkmanager_path" --sdk_root="$APP_ANDROID_SDK_PATH" \
-            'platform-tools' 'platforms;android-33' 'build-tools;36.1.0'
-          export ANDROID_HOME="$APP_ANDROID_SDK_PATH"
-          export ANDROID_SDK_ROOT="$APP_ANDROID_SDK_PATH"
-          yes 2>/dev/null | buildozer android debug 2>&1 | tee buildozer-full.log
+          sdk="$RUNNER_TEMP/estim2b-android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          cp -a "$ANDROID_HOME/cmdline-tools/latest/" "$sdk/cmdline-tools/latest"
+          ln -s cmdline-tools/latest "$sdk/tools"
+          sdkmanager_path="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes 2>/dev/null | "$sdkmanager_path" --sdk_root="$sdk" --licenses
+          "$sdkmanager_path" --sdk_root="$sdk" \
+            'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
+          printf 'APP_ANDROID_SDK_PATH=%s\nANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' \
+            "$sdk" "$sdk" "$sdk" >> "$GITHUB_ENV"
+
+      - name: Build APK with Buildozer
+        if: matrix.package == 'release'
+        run: |
+          yes 2>/dev/null | buildozer android release 2>&1 | tee buildozer-full.log
           RESULT=${PIPESTATUS[1]}
           exit "$RESULT"
         timeout-minutes: 60
 
       - name: Show build log on failure
-        if: failure()
+        if: failure() && matrix.package == 'release'
         run: |
           echo "::group::Last 200 lines of buildozer output"
           tail -200 buildozer-full.log 2>/dev/null || echo "No log file found"
           echo "::endgroup::"
 
       - name: Upload build log on failure
-        if: failure()
+        if: failure() && matrix.package == 'release'
         uses: actions/upload-artifact@v4
         with:
           name: buildozer-log
@@ -108,24 +120,163 @@ jobs:
           if-no-files-found: ignore
 
       - name: Locate APK
+        if: matrix.package == 'release'
         id: apk
         run: |
-          APK_PATH=$(find bin -name "*.apk" 2>/dev/null | head -1)
+          shopt -s nullglob
+          apks=(bin/*-release-unsigned.apk)
+          if [ "${#apks[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one unsigned release APK"
+            exit 1
+          fi
+          APK_PATH="${apks[0]}"
           if [ -z "$APK_PATH" ]; then
             echo "::error::No APK found in bin/ — build failed! Check the buildozer-log artifact."
             exit 1
           fi
+          EXPECTED_API=$(awk '/^android\.api *=/ { print $3 }' buildozer.spec)
+          BADGING=$("$RUNNER_TEMP/estim2b-android-sdk/build-tools/37.0.0/aapt" dump badging "$APK_PATH")
+          APK_API=$(awk -F"'" '/^targetSdkVersion:/ { print $2 }' <<< "$BADGING")
+          if [ "$APK_API" != "$EXPECTED_API" ]; then
+            echo "::error::APK targets Android API $APK_API, expected $EXPECTED_API"
+            exit 1
+          fi
+          if grep -q '^application-debuggable' <<< "$BADGING"; then
+            echo "::error::The release manifest enables debugging"
+            exit 1
+          fi
+          python tests/android/check-apk.py "$APK_PATH"
           echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
-          echo "filename=$(basename "$APK_PATH")" >> "$GITHUB_OUTPUT"
           echo "Found APK: $APK_PATH"
 
-      - name: Upload APK as artifact
-        if: success()
+      - name: Build Android emulator test APK
+        if: matrix.package == 'emulator'
+        run: |
+          set -o pipefail
+          bash tests/android/build-e2e.sh 2>&1 | tee buildozer-e2e.log
+          python tests/android/check-apk.py build/android-e2e/apk/*-debug.apk x86_64 x86
+        timeout-minutes: 70
+
+      - name: Upload emulator test APK
+        if: matrix.package == 'emulator'
         uses: actions/upload-artifact@v4
         with:
-          name: estim2b-apk
-          path: ${{ steps.apk.outputs.path }}
+          name: estim2b-emulator-apk
+          path: build/android-e2e/apk/*-debug.apk
+          if-no-files-found: error
+
+      - name: Upload emulator build log on failure
+        if: failure() && matrix.package == 'emulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildozer-e2e-log
+          path: buildozer-e2e.log
+          if-no-files-found: ignore
+
+      - name: Sign release APK
+        if: matrix.package == 'release' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: signed_apk
+        env:
+          UNSIGNED_APK: ${{ steps.apk.outputs.path }}
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          for name in ANDROID_RELEASE_KEYSTORE_BASE64 ANDROID_RELEASE_STORE_PASSWORD ANDROID_RELEASE_KEY_ALIAS ANDROID_RELEASE_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing Android release signing secret $name"
+              exit 1
+            fi
+          done
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
+          trap 'rm -rf "$signing_dir"' EXIT
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_BASE64" | base64 --decode > "$signing_dir/release.jks"
+          build_tools="$RUNNER_TEMP/estim2b-android-sdk/build-tools/37.0.0"
+          "$build_tools/zipalign" -f -P 16 4 "$UNSIGNED_APK" "$signing_dir/aligned.apk"
+          signed_apk="${UNSIGNED_APK%-unsigned.apk}.apk"
+          "$build_tools/apksigner" sign --ks "$signing_dir/release.jks" \
+            --ks-key-alias "$ANDROID_RELEASE_KEY_ALIAS" \
+            --ks-pass env:ANDROID_RELEASE_STORE_PASSWORD --key-pass env:ANDROID_RELEASE_KEY_PASSWORD \
+            --out "$signed_apk" "$signing_dir/aligned.apk"
+          "$build_tools/apksigner" verify --verbose --print-certs "$signed_apk"
+          echo "path=$signed_apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed release APK
+        if: matrix.package == 'release' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: estim2b-release-apk
+          path: ${{ steps.signed_apk.outputs.path }}
+          if-no-files-found: error
           retention-days: 30
+
+  android-images:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.images.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: images
+        run: echo "matrix=$(python3 tests/android/matrix.py)" >> "$GITHUB_OUTPUT"
+
+  android-e2e:
+    name: Android ${{ matrix.image }} (${{ matrix.arch }})
+    needs: [build, android-images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.android-images.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: estim2b-emulator-apk
+          path: e2e-apk
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          cmdline-tools-version: "17093898"
+          packages: platform-tools emulator
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android end-to-end checks
+        env:
+          TEST_API: ${{ matrix.api }}
+          TEST_IMAGE: ${{ matrix.image }}
+          TEST_TARGET: ${{ matrix.target }}
+          TEST_ARCH: ${{ matrix.arch }}
+        run: |
+          shopt -s nullglob
+          apks=(e2e-apk/*-debug.apk)
+          test "${#apks[@]}" -eq 1
+          export E2E_APK="${apks[0]}"
+          bash tests/android/emulator-e2e.sh "$TEST_API" "$TEST_IMAGE" "$TEST_TARGET" "$TEST_ARCH"
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-${{ matrix.image }}
+          path: build/android-e2e/results-*/
+          if-no-files-found: ignore
+
+  android-qa:
+    name: Android QA gate
+    needs: [build, android-images, android-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          IMAGES_RESULT: ${{ needs.android-images.result }}
+          E2E_RESULT: ${{ needs.android-e2e.result }}
+        run: |
+          printf 'Build: %s\nSystem images: %s\nDevice tests: %s\n' "$BUILD_RESULT" "$IMAGES_RESULT" "$E2E_RESULT"
+          test "$BUILD_RESULT" = success && test "$IMAGES_RESULT" = success && test "$E2E_RESULT" = success
 
   linux:
     name: Build portable Linux package
@@ -148,8 +299,11 @@ jobs:
       - name: Install Python dependencies
         run: python -m pip install -r requirements.txt pyinstaller
 
-      - name: Run audio tests
-        run: python -m unittest discover -s tests
+      - name: Run audio and export tests
+        run: xvfb-run -a python -m unittest discover -s tests
+
+      - name: Check localized layouts at phone widths
+        run: xvfb-run -a bash tests/check-layout.sh
 
       - name: Build and verify the portable package
         run: |
@@ -167,7 +321,7 @@ jobs:
     name: Create Release
     permissions:
       contents: write
-    needs: [build, linux]
+    needs: [build, linux, android-qa]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-26.04
 
@@ -180,7 +334,7 @@ jobs:
       - name: Download APK artifact
         uses: actions/download-artifact@v4
         with:
-          name: estim2b-apk
+          name: estim2b-release-apk
           path: apk/
 
       - name: Download Linux artifact

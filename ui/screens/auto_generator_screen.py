@@ -10,7 +10,6 @@ Allows users to:
 
 from kivy.metrics import dp
 
-from ui.widgets.action_button import CompactIconButton
 from ui.widgets.icon_switch import IconSwitch
 from ui.widgets.slider_scrollview import SliderFriendlyScrollView
 
@@ -24,13 +23,15 @@ from kivymd.uix.menu import MDDropdownMenu
 from kivymd.uix.selectioncontrol import MDCheckbox
 from kivymd.uix.chip import MDChip
 
-from core.waveforms import WaveformType
 from core.session_generator import (
     SessionGenerator, GeneratorConfig, SessionStyle, IntensityCurve
 )
+from core.export import AudioExporter
 from core.session import Session, SessionLibrary
 from core.save_names import named_path, suggest_name
 from ui.widgets.save_dialog import ask_save_name
+from ui.i18n import segment_count, tr
+from ui.signal_labels import waveform_name
 
 
 _STYLE_LABELS = {
@@ -42,18 +43,6 @@ _STYLE_LABELS = {
     SessionStyle.ADVENTURE: "Abenteuer",
     SessionStyle.MIX: "Mix",
 }
-
-_WAVEFORM_LABELS = {
-    WaveformType.SINE: "Sinus",
-    WaveformType.SQUARE: "Rechteck",
-    WaveformType.TRIANGLE: "Dreieck",
-    WaveformType.SAWTOOTH: "Sägezahn",
-    WaveformType.PULSE: "Puls",
-    WaveformType.NOISE: "Rauschen",
-    WaveformType.CHIRP: "Gleitton",
-    WaveformType.BURST: "Impulsfolge",
-}
-
 
 _PATTERN_DESCRIPTIONS = {
     "slow": "Langsame, sanfte Pulse",
@@ -73,7 +62,7 @@ class AutoGeneratorScreen(MDScreen):
         self.name = "auto_generator"
         self._config = GeneratorConfig()
         self._generator = SessionGenerator()
-        self._library = SessionLibrary("sessions")
+        self._library = SessionLibrary()
         self._last_session = None
         self._built = False
 
@@ -102,7 +91,7 @@ class AutoGeneratorScreen(MDScreen):
         )
         toolbar.add_widget(back_btn)
         toolbar.add_widget(MDLabel(
-            text="Auto-Generator", font_style="H6", halign="center",
+            text=tr("Auto-Generator"), font_style="H6", halign="center",
         ))
         menu_btn = MDIconButton(
             icon="menu",
@@ -124,17 +113,17 @@ class AutoGeneratorScreen(MDScreen):
         )
 
         # ─── Session Style ────────────────────────────────
-        style_card = self._build_section("Session-Stil")
+        style_card = self._build_section(tr("Session-Stil"))
 
         style_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        style_box.add_widget(MDLabel(text="Stil", size_hint_x=0.3))
+        style_box.add_widget(MDLabel(text=tr("Stil"), size_hint_x=0.3))
         self._style_btn = MDFillRoundFlatButton(
-            text="Rhythmisch",
+            text=tr("Rhythmisch"),
             size_hint_x=0.7,
             md_bg_color=[0.2, 0.2, 0.25, 1],
         )
         style_items = [
-            {"text": _STYLE_LABELS[s], "viewclass": "OneLineListItem",
+            {"text": tr(_STYLE_LABELS[s]), "viewclass": "OneLineListItem",
              "on_release": lambda x=s: self._set_style(x)}
             for s in SessionStyle
         ]
@@ -145,9 +134,9 @@ class AutoGeneratorScreen(MDScreen):
 
         # Intensity curve
         curve_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        curve_box.add_widget(MDLabel(text="Pegelverlauf", size_hint_x=0.3))
+        curve_box.add_widget(MDLabel(text=tr("Pegelverlauf"), size_hint_x=0.3))
         self._curve_btn = MDFillRoundFlatButton(
-            text="Automatisch",
+            text=tr("Automatisch"),
             size_hint_x=0.7,
             md_bg_color=[0.2, 0.2, 0.25, 1],
         )
@@ -164,7 +153,7 @@ class AutoGeneratorScreen(MDScreen):
         pause_row = MDBoxLayout(
             size_hint_y=None, height=dp(42), padding=[0, 0, dp(24), 0],
         )
-        pause_row.add_widget(MDLabel(text="Pausensegmente einfügen"))
+        pause_row.add_widget(MDLabel(text=tr("Pausensegmente einfügen")))
         self._pause_switch = IconSwitch(icon_active="check", icon_inactive="close")
         self._pause_switch.bind(active=self._set_pause_segments)
         self._update_pause_switch()
@@ -173,13 +162,13 @@ class AutoGeneratorScreen(MDScreen):
         content.add_widget(style_card)
 
         # ─── Duration & Intensity ─────────────────────────
-        params_card = self._build_section("Parameter")
+        params_card = self._build_section(tr("Parameter"))
 
         # Duration
         dur_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        dur_box.add_widget(MDLabel(text="Dauer", font_style="Body2", size_hint_x=None, width=dp(116)))
+        dur_box.add_widget(MDLabel(text=tr("Dauer"), font_style="Body2", size_hint_x=None, width=dp(116)))
         self._dur_slider = MDSlider(min=1, max=120, value=5, size_hint_x=0.6)
-        self._dur_label = MDLabel(text="5 Min", size_hint_x=0.2, halign="right", font_style="Caption")
+        self._dur_label = MDLabel(text=f'5 {tr("Min")}', size_hint_x=0.2, halign="right", font_style="Caption")
         self._dur_slider.bind(value=self._on_dur_change)
         dur_box.add_widget(self._dur_slider)
         dur_box.add_widget(self._dur_label)
@@ -187,7 +176,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Min intensity
         min_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        min_box.add_widget(MDLabel(text="Min. Intensität", font_style="Body2", size_hint_x=None, width=dp(116)))
+        min_box.add_widget(MDLabel(text=tr("Min. Intensität"), font_style="Body2", size_hint_x=None, width=dp(116)))
         self._min_slider = MDSlider(min=0, max=100, value=20, size_hint_x=0.5)
         self._min_label = MDLabel(text="20%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._min_slider.bind(value=lambda i, v: self._on_intensity_change('min', v))
@@ -197,7 +186,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Max intensity
         max_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        max_box.add_widget(MDLabel(text="Max. Intensität", font_style="Body2", size_hint_x=None, width=dp(116)))
+        max_box.add_widget(MDLabel(text=tr("Max. Intensität"), font_style="Body2", size_hint_x=None, width=dp(116)))
         self._max_slider = MDSlider(min=0, max=100, value=90, size_hint_x=0.5)
         self._max_label = MDLabel(text="90%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._max_slider.bind(value=lambda i, v: self._on_intensity_change('max', v))
@@ -207,7 +196,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Randomness
         rand_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        rand_box.add_widget(MDLabel(text="Zufälligkeit", font_style="Body2", size_hint_x=None, width=dp(116)))
+        rand_box.add_widget(MDLabel(text=tr("Zufälligkeit"), font_style="Body2", size_hint_x=None, width=dp(116)))
         self._rand_slider = MDSlider(min=0, max=100, value=30, size_hint_x=0.6)
         self._rand_label = MDLabel(text="30%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._rand_slider.bind(value=self._on_rand_change)
@@ -217,7 +206,7 @@ class AutoGeneratorScreen(MDScreen):
 
         # Channel symmetry
         sym_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        sym_box.add_widget(MDLabel(text="Kanal-Symmetrie", font_style="Body2", size_hint_x=None, width=dp(116)))
+        sym_box.add_widget(MDLabel(text=tr("Kanal-Symmetrie"), font_style="Body2", size_hint_x=None, width=dp(116)))
         self._sym_slider = MDSlider(min=0, max=100, value=40, size_hint_x=0.5)
         self._sym_label = MDLabel(text="40%", size_hint_x=0.2, halign="right", font_style="Caption")
         self._sym_slider.bind(value=self._on_sym_change)
@@ -228,11 +217,11 @@ class AutoGeneratorScreen(MDScreen):
         content.add_widget(params_card)
 
         # ─── Frequency Range ─────────────────────────────
-        freq_card = self._build_section("Grenzen der Audio-Trägerfrequenz")
+        freq_card = self._build_section(tr("Grenzen der Audio-Trägerfrequenz"))
 
         fmin_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        fmin_box.add_widget(MDLabel(text="Min Hz", size_hint_x=0.2))
-        self._fmin_slider = MDSlider(min=25, max=5500, step=1, value=200, size_hint_x=0.6)
+        fmin_box.add_widget(MDLabel(text=tr("Min Hz"), font_style="Body2", size_hint_x=0.3))
+        self._fmin_slider = MDSlider(min=25, max=5500, step=1, value=200, size_hint_x=0.5)
         self._fmin_label = MDLabel(text="200 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._fmin_slider.bind(value=lambda i, v: self._on_freq_range('min', v))
         fmin_box.add_widget(self._fmin_slider)
@@ -240,8 +229,8 @@ class AutoGeneratorScreen(MDScreen):
         freq_card.add_widget(fmin_box)
 
         fmax_box = MDBoxLayout(size_hint_y=None, height=dp(50))
-        fmax_box.add_widget(MDLabel(text="Max Hz", size_hint_x=0.2))
-        self._fmax_slider = MDSlider(min=25, max=5500, step=1, value=800, size_hint_x=0.6)
+        fmax_box.add_widget(MDLabel(text=tr("Max Hz"), font_style="Body2", size_hint_x=0.3))
+        self._fmax_slider = MDSlider(min=25, max=5500, step=1, value=800, size_hint_x=0.5)
         self._fmax_label = MDLabel(text="800 Hz", size_hint_x=0.2, halign="right", font_style="Caption")
         self._fmax_slider.bind(value=lambda i, v: self._on_freq_range('max', v))
         fmax_box.add_widget(self._fmax_slider)
@@ -250,7 +239,7 @@ class AutoGeneratorScreen(MDScreen):
 
         content.add_widget(freq_card)
 
-        self._result_card = self._build_section("Vorschau")
+        self._result_card = self._build_section(tr("Vorschau"))
         self._result_card.opacity = 0
         self._result_card.height = 0
         self._result_card.clear_widgets()
@@ -266,22 +255,22 @@ class AutoGeneratorScreen(MDScreen):
             size_hint_y=None, height=dp(64), padding=[dp(12), dp(12)],
             spacing=dp(8), md_bg_color=[0.12, 0.12, 0.15, 1],
         )
-        self._gen_btn = CompactIconButton(
-            text="Generieren", icon="dice-multiple",
-            theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
-            padding=[dp(10), 0],
+        self._gen_btn = MDFillRoundFlatButton(
+            text=tr("Generieren"), size_hint_x=1, padding=[dp(8), 0],
+            md_bg_color=[0.13, 0.39, 0.68, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
             on_release=self._generate,
         )
-        self._save_btn = CompactIconButton(
-            text="Speichern", icon="content-save", md_bg_color=[0.21, 0.23, 0.28, 1],
-            theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
-            padding=[dp(10), 0],
+        self._save_btn = MDFillRoundFlatButton(
+            text=tr("Speichern"), size_hint_x=1, padding=[dp(8), 0],
+            md_bg_color=[0.21, 0.23, 0.28, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
             on_release=self._save, disabled=True,
         )
-        self._play_btn = CompactIconButton(
-            text="Abspielen", icon="play", md_bg_color=[0.21, 0.23, 0.28, 1],
-            theme_icon_color="Custom", icon_color=(1, 1, 1, 1),
-            padding=[dp(10), 0],
+        self._play_btn = MDFillRoundFlatButton(
+            text=tr("Abspielen"), size_hint_x=1, padding=[dp(8), 0],
+            md_bg_color=[0.21, 0.23, 0.28, 1],
+            theme_text_color="Custom", text_color=(1, 1, 1, 1),
             on_release=self._play, disabled=True,
         )
         actions.add_widget(self._gen_btn)
@@ -314,7 +303,7 @@ class AutoGeneratorScreen(MDScreen):
 
     def _set_style(self, style):
         self._config.style = style
-        self._style_btn.text = _STYLE_LABELS[style]
+        self._style_btn.text = tr(_STYLE_LABELS[style])
         self._update_pause_switch()
         self._style_menu.dismiss()
 
@@ -330,15 +319,15 @@ class AutoGeneratorScreen(MDScreen):
     @staticmethod
     def _curve_label(curve):
         return {
-            IntensityCurve.AUTOMATIC: "Automatisch",
-            IntensityCurve.LINEAR_UP: "Anstieg",
-            IntensityCurve.LINEAR_DOWN: "Abfall",
-            IntensityCurve.TRIANGLE: "Dreieck",
-            IntensityCurve.WAVE: "Wellen",
-            IntensityCurve.PLATEAU: "Plateau",
-            IntensityCurve.RANDOM: "Zufall",
-            IntensityCurve.ESCALATION: "Stufen",
-            IntensityCurve.TEASE: "Anstieg mit Pausen",
+            IntensityCurve.AUTOMATIC: tr("Automatisch"),
+            IntensityCurve.LINEAR_UP: tr("Anstieg"),
+            IntensityCurve.LINEAR_DOWN: tr("Abfall"),
+            IntensityCurve.TRIANGLE: tr("Dreieck"),
+            IntensityCurve.WAVE: tr("Wellen"),
+            IntensityCurve.PLATEAU: tr("Plateau"),
+            IntensityCurve.RANDOM: tr("Zufall"),
+            IntensityCurve.ESCALATION: tr("Stufen"),
+            IntensityCurve.TEASE: tr("Anstieg mit Pausen"),
         }[curve]
 
     def _set_curve(self, curve):
@@ -353,7 +342,7 @@ class AutoGeneratorScreen(MDScreen):
         if hours > 0:
             self._dur_label.text = f"{hours}h {mins:02d}m" if mins else f"{hours}h"
         else:
-            self._dur_label.text = f"{int(value)} Min"
+            self._dur_label.text = f'{int(value)} {tr("Min")}'
 
     def _on_intensity_change(self, which, value):
         if which == 'min':
@@ -383,8 +372,12 @@ class AutoGeneratorScreen(MDScreen):
 
     def _generate(self, *args):
         """Generate a new session."""
-        self._config.session_name = _STYLE_LABELS[self._config.style]
+        self._config.session_name = tr(_STYLE_LABELS[self._config.style])
         self._last_session = self._generator.generate(self._config)
+        for segment in self._last_session.segments:
+            name, marker, index = segment.name.rpartition(" (")
+            segment.name = f"{tr(name)}{marker}{index}" if marker else tr(segment.name)
+        self._last_session.description = tr("Automatisch erstellt · {style}", style=self._config.session_name)
         self._show_result()
 
         for button in (self._save_btn, self._play_btn):
@@ -397,14 +390,19 @@ class AutoGeneratorScreen(MDScreen):
         card.opacity = 1
         card.add_widget(MDLabel(
             text=session.name, font_style="H6", size_hint_y=None, height=dp(28),
+            shorten=True, shorten_from="right", max_lines=1,
         ))
-        meta = f"{session.total_duration_formatted}  ·  {len(session.segments)} Segmente"
+        meta = f"{session.total_duration_formatted}  ·  {segment_count(len(session.segments))}"
         card.add_widget(MDLabel(
             text=meta, theme_text_color="Secondary", font_style="Body2",
             size_hint_y=None, height=dp(24),
         ))
         card.add_widget(MDFillRoundFlatButton(
-            text="Technische Details ausblenden" if details else "Technische Details anzeigen",
+            text=tr("WAV exportieren"),
+            on_release=self._export_wav,
+        ))
+        card.add_widget(MDFillRoundFlatButton(
+            text=tr("Technische Details ausblenden") if details else tr("Technische Details anzeigen"),
             md_bg_color=[.21, .23, .28, 1], theme_text_color="Custom",
             text_color=(1, 1, 1, 1),
             on_release=lambda *_: self._show_result(expanded, not details),
@@ -416,13 +414,13 @@ class AutoGeneratorScreen(MDScreen):
         remaining = min(15, len(session.segments)) - limit
         if remaining > 0:
             card.add_widget(MDFillRoundFlatButton(
-                text=f"Weitere {remaining} anzeigen", md_bg_color=[.21, .23, .28, 1],
+                text=tr("Weitere {count} anzeigen", count=remaining), md_bg_color=[.21, .23, .28, 1],
                 theme_text_color="Custom", text_color=(1, 1, 1, 1),
                 on_release=lambda *_: self._show_result(expanded=True, details=details),
             ))
         elif expanded and len(session.segments) > limit:
             card.add_widget(MDLabel(
-                text=f"15 von {len(session.segments)} Segmenten in der Vorschau",
+                text=tr("{visible} von {total} Segmenten in der Vorschau", visible=limit, total=len(session.segments)),
                 theme_text_color="Secondary", font_style="Caption",
                 size_hint_y=None, height=dp(24),
             ))
@@ -435,7 +433,9 @@ class AutoGeneratorScreen(MDScreen):
         )
         row.bind(minimum_height=row.setter("height"))
         header = MDBoxLayout(size_hint_y=None, height=dp(26))
-        header.add_widget(MDLabel(text=segment.name, font_style="Subtitle2"))
+        header.add_widget(MDLabel(
+            text=segment.name, font_style="Subtitle2", shorten=True, shorten_from="right", max_lines=1,
+        ))
         header.add_widget(MDLabel(
             text=f"{segment.duration:.0f} s", halign="right",
             theme_text_color="Secondary", font_style="Caption",
@@ -447,14 +447,16 @@ class AutoGeneratorScreen(MDScreen):
             card.add_widget(row)
             return
         description = _PATTERN_DESCRIPTIONS.get(segment.pulse_pattern)
+        if description:
+            description = tr(description)
         if segment.pulse_pattern == "rests" and not allow_pulse_rests:
-            description = "Pulse mit leisen Zwischenphasen"
+            description = tr("Pulse mit leisen Zwischenphasen")
         if description is None:
-            description = "Sanfter Einstieg" if segment.use_envelope else "Gleichmäßiger Verlauf"
+            description = tr("Sanfter Einstieg") if segment.use_envelope else tr("Gleichmäßiger Verlauf")
             if segment.gain_contour:
-                description += " mit An- und Abschwellen"
+                description += " · " + tr("An- und Abschwellen")
         if segment.channel_sequence:
-            routing = "Stereo und A/B-Wechsel" if "stereo" in segment.channel_sequence else "A/B-Wechsel"
+            routing = tr("Stereo und A/B-Wechsel") if "stereo" in segment.channel_sequence else tr("A/B-Wechsel")
             description += f" · {routing}"
         label = MDLabel(
             text=description, font_style="Body2", theme_text_color="Secondary", size_hint_y=None,
@@ -469,9 +471,9 @@ class AutoGeneratorScreen(MDScreen):
             for letter, channel in zip(("A", "B"), (segment.channel_a, segment.channel_b)):
                 frequency = f"{channel.frequency:.0f}"
                 if channel.end_frequency is not None and round(channel.end_frequency) != round(channel.frequency):
-                    frequency += f" bis {channel.end_frequency:.0f}"
+                    frequency = tr("{start} bis {end}", start=frequency, end=f"{channel.end_frequency:.0f}")
                 row.add_widget(MDLabel(
-                    text=f"Kanal {letter} · {_WAVEFORM_LABELS[channel.waveform]} · {frequency} Hz",
+                    text=f'{tr("Kanal {channel}", channel=letter)} · {waveform_name(channel.waveform)} · {frequency} Hz',
                     font_style="Caption", theme_text_color="Secondary",
                     size_hint_y=None, height=dp(20),
                 ))
@@ -488,7 +490,18 @@ class AutoGeneratorScreen(MDScreen):
                 self._library.save_session(session, path.name)
                 return path
 
-            ask_save_name("Session speichern", suggest_name(session.segments, session.name), write_file)
+            ask_save_name(tr("Session speichern"), suggest_name(session.segments, session.name, translate=tr), write_file)
+
+    def _export_wav(self, *args):
+        if self._last_session:
+            session = Session.from_dict(self._last_session.to_dict())
+
+            def write_file(name):
+                path = named_path(self._library.sessions_dir, name, ".wav")
+                AudioExporter(session.sample_rate).export_session(session, path)
+                return path
+
+            ask_save_name(tr("WAV speichern"), suggest_name(session.segments, session.name, translate=tr), write_file)
 
     def _play(self, *args):
         """Switch to player and play the generated session."""

@@ -33,6 +33,7 @@ class AudioExporter:
         if not renderer.sample_count:
             raise ValueError("Session hat keine Segmente mit Audiodaten")
 
+        gain = session.output_gain
         destination = Path(filepath)
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temporary:
@@ -43,7 +44,7 @@ class AudioExporter:
                     for start in range(0, renderer.sample_count, 65536):
                         frames = min(65536, renderer.sample_count - start)
                         audio = renderer.render(start, frames)
-                        audio *= session.master_volume
+                        audio *= gain
                         np.clip(audio, -1.0, 1.0, out=audio)
                         wav.writeframesraw((audio * 32767).astype("<i2").tobytes())
                         if progress_callback:

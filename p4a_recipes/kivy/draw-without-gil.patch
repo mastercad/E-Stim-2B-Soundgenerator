@@ -1,0 +1,23 @@
+diff --git a/kivy/graphics/vbo.pyx b/kivy/graphics/vbo.pyx
+--- a/kivy/graphics/vbo.pyx
++++ b/kivy/graphics/vbo.pyx
+@@ -201,6 +201,7 @@
+
+     cdef void draw(self):
+         cdef int count = self.elements.count()
++        cdef GLenum mode = self.mode
+         if count == 0:
+             return
+
+@@ -230,7 +231,10 @@
+         self.vbo.bind()
+
+         # draw the elements pointed by indices in ELEMENT ARRAY BUFFER.
+-        cgl.glDrawElements(self.mode, count, GL_UNSIGNED_SHORT, NULL)
++        # The graphics thread retains its GL context during the driver call.
++        # Let Python audio rendering run while the call is in progress.
++        with nogil:
++            cgl.glDrawElements(mode, count, GL_UNSIGNED_SHORT, NULL)
+         log_gl_error('VertexBatch.draw-glDrawElements')
+
+     cdef void set_mode(self, str mode):
