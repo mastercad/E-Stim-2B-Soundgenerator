@@ -237,7 +237,7 @@ jobs:
           path: e2e-apk
       - uses: android-actions/setup-android@v4.0.4
         with:
-          cmdline-tools-version: "17093898"
+          cmdline-tools-version: "15859902"
           packages: platform-tools emulator
       - name: Enable KVM
         run: |
@@ -255,6 +255,7 @@ jobs:
           apks=(e2e-apk/*-debug.apk)
           test "${#apks[@]}" -eq 1
           export E2E_APK="${apks[0]}"
+          export E2E_SDK_TOOLS="$(dirname "$(command -v avdmanager)")"
           bash tests/android/emulator-e2e.sh "$TEST_API" "$TEST_IMAGE" "$TEST_TARGET" "$TEST_ARCH"
       - name: Upload test evidence
         if: always()

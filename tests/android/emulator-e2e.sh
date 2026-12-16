@@ -13,7 +13,7 @@ arch=${4:?ABI required}
 export ANDROID_SERIAL="emulator-${E2E_PORT:-5556}"
 export E2E_RESULTS="${E2E_RESULTS:-build/android-e2e/results-$image}"
 mkdir -p "$E2E_RESULTS"
-tools="$sdk/cmdline-tools/latest/bin"
+tools="${E2E_SDK_TOOLS:-$sdk/cmdline-tools/latest/bin}"
 adb=("$sdk/platform-tools/adb" -s "$ANDROID_SERIAL")
 package="system-images;android-$image;$target;$arch"
 name="estim_e2e_${image//./_}_$arch"
@@ -27,6 +27,10 @@ fi
 if ! "$sdk/emulator/emulator" -list-avds | grep -Fxq "$name"; then
     "$tools/avdmanager" create avd --name "$name" --package "$package" \
         --device pixel_6 --path "$ANDROID_AVD_HOME/$name.avd" <<<no
+fi
+if ! grep -Fxq "target=android-$image" "$ANDROID_AVD_HOME/$name.ini"; then
+    echo "AVD $name must target android-$image. Check the Android SDK Command-Line Tools." >&2
+    exit 1
 fi
 memory=2048
 if (( api >= 36 )); then memory=4096; fi
