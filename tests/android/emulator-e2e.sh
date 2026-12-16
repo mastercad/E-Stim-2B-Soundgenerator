@@ -4,7 +4,8 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 : "${sdk:?Set ANDROID_HOME to the Android SDK directory}"
-if [[ -n ${ANDROID_AVD_HOME:-} ]]; then mkdir -p "$ANDROID_AVD_HOME"; fi
+export ANDROID_AVD_HOME="${ANDROID_AVD_HOME:-${RUNNER_TEMP:-$PWD/build/android-e2e}/avds}"
+mkdir -p "$ANDROID_AVD_HOME"
 api=${1:?API required}
 image=${2:?System image required}
 target=${3:?Image target required}
@@ -24,13 +25,14 @@ if [[ ! -f "$sdk/system-images/android-$image/$target/$arch/package.xml" ]]; the
     "$tools/sdkmanager" --sdk_root="$sdk" "$package"
 fi
 if ! "$sdk/emulator/emulator" -list-avds | grep -Fxq "$name"; then
-    "$tools/avdmanager" create avd --name "$name" --package "$package" --device pixel_6 <<<no
+    "$tools/avdmanager" create avd --name "$name" --package "$package" \
+        --device pixel_6 --path "$ANDROID_AVD_HOME/$name.avd" <<<no
 fi
 memory=2048
 if (( api >= 36 )); then memory=4096; fi
 "$sdk/emulator/emulator" -avd "$name" -port "${ANDROID_SERIAL#emulator-}" \
     -read-only -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -cores 2 \
-    -memory "$memory" -skin 1080x2400 > "$E2E_RESULTS/emulator.log" 2>&1 &
+    -memory "$memory" -partition-size 2048 -skin 1080x2400 > "$E2E_RESULTS/emulator.log" 2>&1 &
 emulator_pid=$!
 cleanup() {
     timeout 10 "${adb[@]}" emu kill >/dev/null 2>&1 || kill "$emulator_pid" 2>/dev/null || true
