@@ -32,6 +32,9 @@ until timeout 5 "${adb[@]}" shell pm path android | grep -q '^package:'; do
     fi
     sleep 2
 done
+if "${adb[@]}" shell pm path "$package" | grep -q '^package:'; then
+    "${adb[@]}" shell pm clear "$package"
+fi
 for attempt in 1 2 3; do
     if install_output=$("${adb[@]}" install --no-incremental --no-streaming -r "$E2E_APK" 2>&1); then
         printf '%s\n' "$install_output"
@@ -44,10 +47,20 @@ for attempt in 1 2 3; do
     fi
     sleep 5
 done
-"${adb[@]}" shell pm clear "$package"
 "${adb[@]}" logcat -v brief -T 1 > "$logfile" &
 pid=$!
-"${adb[@]}" shell am start -S -W -n "$package/org.kivy.android.PythonActivity"
+for attempt in 1 2 3 4 5; do
+    if start_output=$("${adb[@]}" shell am start -W -n "$package/org.kivy.android.PythonActivity" 2>&1) &&
+            [[ "$start_output" == *"Status: ok"* ]]; then
+        printf '%s\n' "$start_output"
+        break
+    fi
+    printf '%s\n' "$start_output" >&2
+    if (( attempt == 5 )) || [[ "$start_output" != *"Error type 3"* ]]; then
+        exit 1
+    fi
+    sleep 3
+done
 tap_sent=false
 back_sent=false
 deadline=$((SECONDS + 120))
