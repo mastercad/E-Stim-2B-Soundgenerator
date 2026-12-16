@@ -17,12 +17,33 @@ tools="${E2E_SDK_TOOLS:-$sdk/cmdline-tools/latest/bin}"
 adb=("$sdk/platform-tools/adb" -s "$ANDROID_SERIAL")
 package="system-images;android-$image;$target;$arch"
 name="estim_e2e_${image//./_}_$arch"
+
+install_sdk_package() {
+    local package=$1
+    local attempt log
+    for attempt in 1 2 3; do
+        log="$E2E_RESULTS/sdk-${package//;/_}-attempt-$attempt.log"
+        if "$tools/sdkmanager" --sdk_root="$sdk" "$package" 2>&1 | tee "$log"; then
+            return 0
+        fi
+        if (( attempt == 3 )) || ! tail -c 65536 "$log" | grep -Ei 'Error reading Zip|Failed to download|timed out|connection reset|unexpected end|HTTP (502|503|504)' >/dev/null; then
+            return 1
+        fi
+        echo "Retrying the Android SDK download for $package."
+        sleep "$((attempt * 5))"
+    done
+}
+
+if [[ "${E2E_INSTALL_EMULATOR:-}" == true ]]; then
+    install_sdk_package platform-tools
+    install_sdk_package emulator
+fi
 if "${adb[@]}" get-state >/dev/null 2>&1; then
     echo "$ANDROID_SERIAL is already in use" >&2
     exit 1
 fi
 if [[ ! -f "$sdk/system-images/android-$image/$target/$arch/package.xml" ]]; then
-    "$tools/sdkmanager" --sdk_root="$sdk" "$package"
+    install_sdk_package "$package"
 fi
 if ! "$sdk/emulator/emulator" -list-avds | grep -Fxq "$name"; then
     "$tools/avdmanager" create avd --name "$name" --package "$package" \

@@ -86,7 +86,7 @@ APP_ANDROID_SDK_PATH="$ANDROID_SDK_ROOT" APP_ANDROID_SKIP_UPDATE=True buildozer 
 Bestehende lokale Buildozer-Builds benötigen für den Kivy-Grafikpatch einmal
 `buildozer android clean`. Führe danach den Build-Befehl erneut aus.
 
-Der Debug-Build ist für lokale Tests vorgesehen. Starte den Release-Workflow auf `main` manuell, sobald die lokalen Prüfungen erfolgreich waren. GitHub Actions baut und signiert die Release-APK und veröffentlicht das Release nach erfolgreichen Workflow-Prüfungen. Für die Signierung braucht das Repository die Secrets `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS` und `ANDROID_RELEASE_KEY_PASSWORD`. Verwende für Folgeversionen denselben Release-Schlüssel.
+Der Debug-Build ist für lokale Tests vorgesehen. Ein Push auf `main` startet den Release-Workflow. GitHub Actions baut und signiert die Release-APK und veröffentlicht das Release nach erfolgreichen Workflow-Prüfungen. Für die Signierung braucht das Repository die Secrets `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS` und `ANDROID_RELEASE_KEY_PASSWORD`. Verwende für Folgeversionen denselben Release-Schlüssel.
 
 Android erlaubt kein Update von einer Debug-APK auf eine APK mit einem anderen Signaturschlüssel. Sichere vor der einmaligen Deinstallation der Debug-App die Sessions und WAV-Dateien, die du behalten willst.
 
