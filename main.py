@@ -32,6 +32,7 @@ from kivy.config import Config
 Config.set("graphics", "width", "420")
 Config.set("graphics", "height", "750")
 Config.set("graphics", "resizable", "1")
+Config.set("graphics", "allow_screensaver", "0")
 Config.set("graphics", "minimum_width", "360")
 Config.set("graphics", "minimum_height", "600")
 Config.set("input", "mouse", "mouse,multitouch_on_demand")
