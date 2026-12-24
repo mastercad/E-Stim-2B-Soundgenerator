@@ -1,3 +1,4 @@
+import json
 import random
 import tempfile
 import unittest
@@ -20,7 +21,7 @@ from core.session_generator import (
     GeneratorConfig, IntensityCurve, SessionGenerator, SessionStyle, copy_with_continuous_phrases, quick_generate,
 )
 from core.session_render import SessionRenderer
-from core.waveforms import WaveformType
+from core.waveforms import WaveformGenerator, WaveformType
 
 
 # Keep the digital tests independent of PortAudio and installed audio devices.
@@ -29,6 +30,325 @@ with patch.dict('sys.modules', {'sounddevice': None}):
 
 
 class SessionAudioTests(unittest.TestCase):
+    def test_live_frequency_range_restarts_then_holds_the_configured_endpoint(self):
+        rate = 8000
+        segment = PatternSegment(duration=1, channel_a=ChannelConfig(frequency=222))
+        engine = audio_engine.AudioEngine(rate)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(Session(segments=[segment], master_volume=1), continuous=True)
+
+        def render(frames):
+            output = np.empty((frames, 2), dtype=np.float32)
+            engine._audio_callback(output, frames, None, None)
+            return output[:, 0]
+
+        def frequency(signal):
+            rising = np.flatnonzero((signal[:-1] <= 0) & (signal[1:] > 0))
+            return rate / np.mean(np.diff(rising))
+
+        render(3 * rate)
+        engine.live_params.update(frequency_a=400, endFrequencyA=222)
+        falling = render(2 * rate)
+        self.assertGreater(frequency(falling[800:1600]), 365)
+        self.assertLess(frequency(falling[6400:7200]), 265)
+        self.assertAlmostEqual(frequency(falling[-2000:]), 222, delta=1)
+        engine.live_params.update(frequency_a=222, endFrequencyA=400)
+        rising = render(2 * rate)
+        self.assertLess(frequency(rising[800:1600]), 255)
+        self.assertGreater(frequency(rising[6400:7200]), 365)
+        self.assertAlmostEqual(frequency(rising[-2000:]), 400, delta=1)
+
+    def test_auto_generator_draws_each_channels_pitch_and_level_independently(self):
+        state = np.random.get_state()
+        random_state = random.getstate()
+        try:
+            random.seed(52)
+            np.random.seed(52)
+            config = GeneratorConfig(total_duration=60, num_phases=8, allow_pauses=False, freq_range=(299, 301))
+            sessions = [SessionGenerator(config).generate() for _ in range(20)]
+        finally:
+            np.random.set_state(state)
+            random.setstate(random_state)
+        tones = set()
+        levels = set()
+        level_direction = {ModulationType.RAMP_UP: 1, ModulationType.RAMP_DOWN: -1}
+        for session in sessions:
+            for segment in session.segments:
+                channel_a, channel_b = segment.channel_a, segment.channel_b
+                ends = tuple(channel.frequency if channel.end_frequency is None else channel.end_frequency
+                             for channel in (channel_a, channel_b))
+                tones.add(tuple(int(np.sign(end - channel.frequency))
+                                for end, channel in zip(ends, (channel_a, channel_b))))
+                self.assertTrue(all(299 <= frequency <= 301 for frequency in (
+                    channel_a.frequency, channel_b.frequency, *ends
+                )))
+                modulations = (segment.modulation_a, segment.modulation_b)
+                levels.add(tuple(level_direction.get(mod.mod_type, 0) for mod in modulations))
+                for modulation in modulations:
+                    if modulation.mod_type in level_direction:
+                        self.assertAlmostEqual(1 / modulation.rate, segment.duration)
+        combinations = {(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+        self.assertEqual(tones, combinations)
+        self.assertEqual(levels, combinations)
+
+    def test_saved_opposite_level_ramps_also_shape_pulse_segments(self):
+        rate = 8000
+        base = PatternSegment(duration=4, pulse_pattern="double",
+                              modulation_a=ModulationParams(rate=4),
+                              modulation_b=ModulationParams(rate=4))
+        ramped = PatternSegment.from_dict(base.to_dict())
+        ramped.pulseRate = 4
+        ramped.modulation_a = ModulationParams(ModulationType.RAMP_UP, .25, 1)
+        ramped.modulation_b = ModulationParams(ModulationType.RAMP_DOWN, .25, 1)
+        session = Session.from_dict(Session(segments=[ramped]).to_dict())
+        rendered = SessionRenderer(session, rate).render(0, 4 * rate)
+        reference = SessionRenderer(Session(segments=[base]), rate).render(0, 4 * rate)
+        progress = np.arange(4 * rate) / (4 * rate)
+        np.testing.assert_allclose(rendered[:, 0], reference[:, 0] * progress, atol=1e-7)
+        np.testing.assert_allclose(rendered[:, 1], reference[:, 1] * (1 - progress), atol=1e-7)
+        ramped.modulation_a.mod_type = ramped.modulation_b.mod_type = ModulationType.NONE
+        flat = SessionRenderer(Session(segments=[ramped]), rate).render(0, 4 * rate)
+        np.testing.assert_array_equal(flat, reference)
+
+    def test_level_ramps_preserve_generated_modulation_and_envelope_after_reload(self):
+        sampleRate = 8000
+        base = PatternSegment(
+            duration=2, use_envelope=True,
+            modulation_a=ModulationParams(ModulationType.AM, 4, .75),
+            modulation_b=ModulationParams(ModulationType.FM, 2, .5),
+        )
+        ramped = PatternSegment.from_dict(base.to_dict())
+        ramped.baseModulationA = base.modulation_a
+        ramped.baseModulationB = base.modulation_b
+        ramped.modulation_a = ModulationParams(ModulationType.RAMP_UP, .5, 1)
+        ramped.modulation_b = ModulationParams(ModulationType.RAMP_DOWN, .5, 1)
+        restored = Session.from_dict(Session(segments=[ramped]).to_dict())
+        frames = 2 * sampleRate
+        progress = np.arange(frames) / frames
+        reference = SessionRenderer(Session(segments=[base]), sampleRate).render(0, frames)
+        rendered = SessionRenderer(restored, sampleRate).render(0, frames)
+        np.testing.assert_allclose(rendered[:, 0], reference[:, 0] * progress, atol=1e-7)
+        np.testing.assert_allclose(rendered[:, 1], reference[:, 1] * (1 - progress), atol=1e-7)
+        restored.segments[0].modulation_a.mod_type = ModulationType.NONE
+        flat = SessionRenderer(restored, sampleRate).render(0, frames)
+        np.testing.assert_array_equal(flat[:, 0], reference[:, 0])
+
+    def test_pulses_keep_audible_am_with_a_saved_ramp(self):
+        segment = PatternSegment(duration=2, pulse_pattern="double", pulseRate=4,
+                                 modulation_a=ModulationParams(ModulationType.RAMP_UP, .5, 1))
+        rate = 8000
+        rampOnly = SessionRenderer(Session(segments=[segment]), rate).render(0, rate)
+        segment.baseModulationA = ModulationParams(ModulationType.AM, 2, .75)
+        restored = Session.from_dict(Session(segments=[segment]).to_dict())
+        layered = SessionRenderer(restored, rate).render(0, rate)
+        self.assertGreater(float(np.max(np.abs(layered[:, 0] - rampOnly[:, 0]))), .05)
+        np.testing.assert_array_equal(layered[:, 1], rampOnly[:, 1])
+
+    def test_chirp_and_burst_honor_the_end_frequency(self):
+        generator = WaveformGenerator(8000)
+        times = np.arange(8000) / 8000
+        for waveform in (WaveformType.CHIRP, WaveformType.BURST):
+            with self.subTest(waveform=waveform):
+                samples = generator.render_at(waveform, times, 100, 1, 1, 1, end_frequency=75)
+                expected = np.sin(2 * np.pi * (100 * times - 12.5 * times ** 2))
+                np.testing.assert_allclose(samples, expected, atol=1e-12)
+
+    def test_independent_live_end_frequencies_allow_opposite_glides(self):
+        rate = 8000
+        original = PatternSegment(duration=1, channel_a=ChannelConfig(frequency=90),
+                                  channel_b=ChannelConfig(frequency=360))
+        engine = audio_engine.AudioEngine(rate)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(Session(segments=[original], master_volume=1))
+        draft = PatternSegment.from_dict(original.to_dict())
+        draft.channel_a.end_frequency = 360
+        draft.channel_b.end_frequency = 90
+        engine.live_params.load_from_segment(draft)
+        output = np.empty((rate, 2), dtype=np.float32)
+        engine._audio_callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+
+        saved = Session.from_dict(Session(segments=[draft]).to_dict())
+        expected = SessionRenderer(saved, rate).render(0, rate)
+        fade = engine.CROSSFADE_SAMPLES
+        np.testing.assert_array_equal(output[fade:], expected[fade:])
+        early = np.count_nonzero((output[800:1599] <= 0) & (output[801:1600] > 0), axis=0)
+        late = np.count_nonzero((output[6400:7199] <= 0) & (output[6401:7200] > 0), axis=0)
+        self.assertGreater(late[0], early[0])
+        self.assertLess(late[1], early[1])
+
+    def test_continuous_generator_plays_past_wav_duration_and_keeps_live_controls(self):
+        rate = 8000
+        segment = PatternSegment(duration=1, channel_a=ChannelConfig(frequency=79))
+        session = Session(segments=[segment], master_volume=1)
+        engine = audio_engine.AudioEngine(rate)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(session, continuous=True)
+        callback = engine._audio_callback
+        before = np.empty((4000, 2), dtype=np.float32)
+        for _ in range(5):
+            callback(before, len(before), android_audio.BUFFERED_AUDIO_TRACK, None)
+        self.assertEqual(engine.position, 2.5)
+        self.assertFalse(engine.playback_finished)
+        self.assertGreater(float(np.max(np.abs(before))), .5)
+
+        engine.set_frequency("a", 321)
+        after = np.empty((2400, 2), dtype=np.float32)
+        callback(after, len(after), android_audio.BUFFERED_AUDIO_TRACK, None)
+        settled = after[-800:, 0]
+        rising = np.flatnonzero((settled[:-1] <= 0) & (settled[1:] > 0))
+        self.assertAlmostEqual(rate / np.mean(np.diff(rising)), 321, delta=2)
+        self.assertTrue(engine.is_playing)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "generator.wav"
+            AudioExporter(rate).export_segment(segment, path)
+            with wave.open(str(path), "rb") as wav:
+                self.assertEqual(wav.getnframes(), rate)
+
+    def test_frequency_change_preserves_phase_and_eases_into_the_selected_pitch(self):
+        rate = 8000
+        segment = PatternSegment(duration=2, channel_a=ChannelConfig(frequency=79))
+        session = Session(segments=[segment], master_volume=1)
+        reference = SessionRenderer(session, rate)
+        engine = audio_engine.AudioEngine(rate)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(session)
+        warmup = np.empty((2771, 2), dtype=np.float32)
+        engine._audio_callback(warmup, len(warmup), android_audio.BUFFERED_AUDIO_TRACK, None)
+        engine.set_frequency("a", 321)
+        output = np.empty((2400, 2), dtype=np.float32)
+        engine._audio_callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+
+        old = reference.render(len(warmup), len(output))
+        self.assertAlmostEqual(float(old[0, 0]), float(output[0, 0]), places=5)
+        np.testing.assert_array_equal(output[:, 1], old[:, 1])
+        settled = output[-800:, 0]
+        rising = np.flatnonzero((settled[:-1] <= 0) & (settled[1:] > 0))
+        self.assertAlmostEqual(rate / np.mean(np.diff(rising)), 321, delta=2)
+
+    def test_playback_preferences_set_buffer_limit_and_start_ramp(self):
+        settings = audio_engine.PlaybackSettings(buffer_size=768, max_amplitude=.15, soft_start=False)
+        stream = Mock(abort_on_stop=False)
+        engine = audio_engine.AudioEngine(8000, playback_settings=settings)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            audio_engine, "create_audio_stream", return_value=stream
+        ) as factory:
+            engine.play_free()
+        self.assertEqual(factory.call_args.kwargs["blocksize"], 768)
+        self.assertEqual(engine._start_fade_samples, 40)
+        output = np.empty((768, 2), dtype=np.float32)
+        factory.call_args.kwargs["callback"](output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+        self.assertGreater(float(np.max(np.abs(output))), .14)
+        self.assertLess(float(np.max(np.abs(output))), .151)
+
+    def test_pulse_segment_responds_to_live_modulation_and_old_playful_labels(self):
+        segment = PatternSegment(duration=2, pulse_pattern="double")
+        session = Session(segments=[segment], master_volume=1, description="Auto-generated · Playful")
+        renderer = SessionRenderer(session, 8000)
+        self.assertIsNotNone(renderer.level_ceiling)
+        engine = audio_engine.AudioEngine(8000)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(session)
+        engine.set_modulation("a", ModulationType.AM, rate=4, depth=.9)
+        output = np.empty((1500, 2), dtype=np.float32)
+        engine._audio_callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+        self.assertFalse(np.array_equal(output[64:], renderer.render(64, len(output) - 64)))
+
+    def test_live_modulation_rate_on_a_leaves_the_stored_pulse_rhythm_independent(self):
+        stored = ModulationParams(ModulationType.AM, rate=4, depth=.9)
+        segment = PatternSegment(duration=2, pulse_pattern="double", pulseRate=4, modulation_a=stored)
+        renderer = SessionRenderer(Session(segments=[segment]), 8000)
+        original = renderer.render(0, 8000)
+        changed = ModulationParams(ModulationType.AM, rate=2, depth=.9)
+        adjusted = renderer.render(0, 8000, overrides={
+            0: ((segment.channel_a, segment.channel_b), (changed, segment.modulation_b))
+        })
+        self.assertFalse(np.array_equal(original[:, 0], adjusted[:, 0]))
+        np.testing.assert_array_equal(original[:, 1], adjusted[:, 1])
+
+    def test_corrupt_session_files_do_not_hide_other_saved_sessions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            library = SessionLibrary(directory)
+            session = Session(name="Funktioniert", segments=[PatternSegment()])
+            library.save_session(session, "valid.json")
+            segment = session.segments[0]
+            data = segment.to_dict()
+            data["channel_a"]["waveform"] = "unknown"
+            Path(directory, "broken.json").write_text(json.dumps({"segments": [data]}))
+            data = segment.to_dict()
+            data["duration"] = 1e308
+            Path(directory, "overflow.json").write_text(json.dumps({"segments": [data]}))
+            self.assertEqual([entry["filename"] for entry in library.list_sessions()], ["valid.json"])
+
+    def test_free_waveform_change_keeps_the_other_channel_and_output_limit(self):
+        edited = audio_engine.AudioEngine(8000)
+        reference = audio_engine.AudioEngine(8000)
+        for engine in (edited, reference):
+            engine.live_params.update(amplitude_a=.4, frequency_a=123, master_volume=1)
+            output = np.empty((89, 2), dtype=np.float32)
+            engine._audio_callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+
+        edited.set_waveform("a", WaveformType.SQUARE)
+        changed = np.empty((128, 2), dtype=np.float32)
+        unchanged = np.empty_like(changed)
+        edited._audio_callback(changed, len(changed), android_audio.BUFFERED_AUDIO_TRACK, None)
+        reference._audio_callback(unchanged, len(unchanged), android_audio.BUFFERED_AUDIO_TRACK, None)
+        self.assertLess(float(np.max(np.abs(changed[:, 0]))), .400001)
+        np.testing.assert_array_equal(changed[:, 1], unchanged[:, 1])
+
+    def test_auto_generator_bounds_carrier_levels_by_the_requested_maximum(self):
+        state = np.random.get_state()
+        random_state = random.getstate()
+        try:
+            random.seed(0)
+            np.random.seed(0)
+            for minimum, maximum in ((.2, 0.), (0., .2)):
+                config = GeneratorConfig(total_duration=60, style=SessionStyle.TEASING,
+                                         min_intensity=minimum, max_intensity=maximum, randomness=1)
+                session = SessionGenerator(config).generate()
+                peak = max(channel.amplitude for segment in session.segments if not segment.is_pause
+                           for channel in (segment.channel_a, segment.channel_b))
+                self.assertLessEqual(peak, maximum)
+        finally:
+            np.random.set_state(state)
+            random.setstate(random_state)
+
+    def test_pwm_respects_channel_amplitudes_in_generator_and_session(self):
+        segment = PatternSegment(
+            duration=1,
+            channel_a=ChannelConfig(amplitude=0),
+            channel_b=ChannelConfig(amplitude=.2),
+            modulation_a=ModulationParams(ModulationType.PWM),
+            modulation_b=ModulationParams(ModulationType.PWM),
+        )
+        session = Session(segments=[segment], master_volume=1)
+        renderer = SessionRenderer(session, 8000)
+        rendered = renderer.render(800, 512)
+        engine = audio_engine.AudioEngine(8000)
+        engine.live_params.load_from_segment(segment)
+        engine.set_master_volume(1)
+        realtime = np.empty_like(rendered)
+        engine._audio_callback(realtime, len(realtime), android_audio.BUFFERED_AUDIO_TRACK, None)
+
+        for output in (rendered, realtime):
+            np.testing.assert_array_equal(output[:, 0], 0)
+            self.assertAlmostEqual(float(np.max(np.abs(output[:, 1]))), .2)
+
+    def test_live_frequency_matches_saved_segment_with_a_glide(self):
+        segment = PatternSegment(duration=2, channel_a=ChannelConfig(frequency=80, end_frequency=300))
+        session = Session(segments=[segment], master_volume=1)
+        engine = audio_engine.AudioEngine(8000)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(session)
+        engine.set_frequency("a", 160)
+        output = np.empty((512, 2), dtype=np.float32)
+        engine._audio_callback(output, len(output), android_audio.BUFFERED_AUDIO_TRACK, None)
+
+        saved = Session.from_dict(session.to_dict())
+        saved.segments[0].channel_a.frequency = 160
+        expected = SessionRenderer(saved, 8000).render(0, len(output))
+        np.testing.assert_array_equal(output[engine.CROSSFADE_SAMPLES:], expected[engine.CROSSFADE_SAMPLES:])
+
     def test_teasing_level_control_only_attenuates_and_handles_overlaps(self):
         segments = [
             PatternSegment(duration=.5, transition=TransitionType.CROSSFADE,
@@ -181,6 +501,32 @@ class SessionAudioTests(unittest.TestCase):
                 peak_end = np.max(np.abs(after[8000:, 0]))
                 self.assertAlmostEqual(float(peak_start), expected[0], delta=.015)
                 self.assertAlmostEqual(float(peak_end), expected[1], delta=.015)
+
+    def test_manual_preview_ramps_restart_independently_during_playback(self):
+        rate = 8000
+        segment = PatternSegment(duration=1)
+        segment.channel_a.amplitude = segment.channel_b.amplitude = .6
+        engine = audio_engine.AudioEngine(rate)
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(engine, "_start_stream"):
+            engine.play_session(Session(segments=[segment], master_volume=1), continuous=True)
+
+        def read(frames):
+            output = np.empty((frames, 2), dtype=np.float32)
+            engine._audio_callback(output, frames, None, None)
+            return output
+
+        read(3 * rate)
+        engine.set_modulation("a", ModulationType.RAMP_UP, rate=1, depth=.5)
+        rising = read(rate // 2)
+        engine.set_modulation("b", ModulationType.RAMP_DOWN, rate=1, depth=.5)
+        simultaneous = read(rate + rate // 8)
+        np.testing.assert_allclose(np.max(np.abs(rising[80:160]), axis=0), [.306, .6], atol=.01)
+        np.testing.assert_allclose(np.max(np.abs(simultaneous[80:160]), axis=0), [.456, .596], atol=.01)
+        np.testing.assert_allclose(np.max(np.abs(simultaneous[-800:]), axis=0), [.6, .3], atol=.01)
+        engine.set_modulation("a", ModulationType.RAMP_UP, rate=.5, depth=.5)
+        restarted = read(rate // 4)
+        np.testing.assert_allclose(np.max(np.abs(restarted[80:160]), axis=0), [.303, .3], atol=.01)
+        self.assertTrue(engine.is_playing)
 
     def test_live_waveform_change_crossfades_only_the_selected_channel(self):
         session = Session(segments=[PatternSegment(
@@ -540,6 +886,55 @@ class SessionAudioTests(unittest.TestCase):
                 pump(1)
             self.assertGreater(engine.position, paused_position)
 
+    def test_pause_fades_before_the_next_segment_and_resumes_at_the_same_position(self):
+        rate = 8000
+        engine = audio_engine.AudioEngine(rate)
+        first = PatternSegment(duration=1, transition=TransitionType.INSTANT)
+        next_segment = PatternSegment(duration=1, channel_a=ChannelConfig(frequency=310))
+        stream = Mock(abort_on_stop=False)
+        samples = np.zeros((512, 2), dtype=np.float32)
+
+        def finish_fade(_timeout):
+            engine._audio_callback(samples, len(samples), android_audio.BUFFERED_AUDIO_TRACK, None)
+            return engine._output_silent.is_set()
+
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            audio_engine, "create_audio_stream", return_value=stream
+        ), patch.object(engine._output_silent, "wait", side_effect=finish_fade):
+            engine.play_session(Session(segments=[first, next_segment]))
+            engine.seek(.98)
+            engine._start_silence_samples = engine._start_fade_samples = 0
+            engine.pause()
+            self.assertTrue(engine.is_paused)
+            self.assertIs(engine.current_segment, first)
+            self.assertEqual(engine.position, .98)
+            self.assertTrue(np.any(samples[:159]))
+            np.testing.assert_array_equal(samples[159:], 0)
+            engine.resume()
+            self.assertEqual(engine.position, .98)
+
+    def test_segment_preview_stop_fades_before_closing_android_output(self):
+        engine = audio_engine.AudioEngine(8000)
+        stream = Mock(abort_on_stop=True)
+        samples = np.empty((512, 2), dtype=np.float32)
+
+        def finish_fade(_timeout):
+            engine._audio_callback(samples, len(samples), android_audio.BUFFERED_AUDIO_TRACK, None)
+            return engine._output_silent.is_set()
+
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            audio_engine, "create_audio_stream", return_value=stream
+        ), patch.object(engine._output_silent, "wait", side_effect=finish_fade):
+            session = quick_generate(1, "rhythmic")
+            session.segments = session.segments[:1]
+            engine.play_session(session)
+            engine.seek(1)
+            engine._start_silence_samples = engine._start_fade_samples = 0
+            engine.stop(fade=True)
+        self.assertEqual([call[0] for call in stream.method_calls], ["start", "stop", "close"])
+        self.assertTrue(np.any(samples[:319]))
+        np.testing.assert_array_equal(samples[319:], 0)
+
     def test_stop_defers_closing_a_wav_still_used_by_an_audio_callback(self):
         engine = audio_engine.AudioEngine()
         entered = Event()
@@ -890,8 +1285,11 @@ class SessionAudioTests(unittest.TestCase):
         np.random.seed(81)
         session = quick_generate(1, 'mix')
         restored = Session.from_dict(session.to_dict())
-        modes = {segment.modulation_a.mod_type for segment in restored.segments}
-        self.assertIn(ModulationType.GROUPED, modes)
+        modes = {segment.signalModulation(0, segment.modulation_a).mod_type for segment in restored.segments}
+        self.assertTrue(any(segment.pulse_pattern == "double" and
+                            segment.signalModulation(0, segment.modulation_a).mod_type is ModulationType.GROUPED
+                            for segment in restored.segments))
+        self.assertTrue(any(segment.pulseRate for segment in restored.segments if segment.pulse_pattern))
         self.assertGreater(len(modes), 1)
         self.assertAlmostEqual(restored.rendered_duration, 60, places=2)
         self.assertGreaterEqual(len({segment.pulse_pattern for segment in restored.segments}), 4)

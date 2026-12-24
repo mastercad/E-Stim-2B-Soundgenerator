@@ -196,7 +196,7 @@ class SessionLibrary:
                         "segments": len(session.segments),
                         "modified": session.modified,
                     })
-                except (json.JSONDecodeError, KeyError):
+                except (OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
                     continue
         return sessions
 

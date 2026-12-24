@@ -1,8 +1,8 @@
 """Display labels for signal types whose identifiers are stored in session files."""
 
-from core.modulation import ModulationType
+from core.modulation import ModulationType, rampModulations
 from core.waveforms import WaveformType
-from ui.i18n import tr
+from ui.i18n import decimal, tr
 
 _WAVEFORM_NAMES = {
     WaveformType.SINE: "Sinus",
@@ -31,3 +31,11 @@ def waveform_name(waveform):
 
 def modulation_name(mode):
     return tr(_MODULATION_NAMES.get(mode, mode.value.upper()))
+
+
+def levelRampLabel(mode, level, depth):
+    low = level * (1 - depth) if mode in rampModulations else level
+    start, end = (level, low) if mode is ModulationType.RAMP_DOWN else (low, level)
+    startText = decimal(f"{round(start, 1):g}")
+    endText = decimal(f"{round(end, 1):g}")
+    return f'{tr("Pegel")} {startText} % → {endText} %'

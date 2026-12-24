@@ -276,12 +276,15 @@ def create_audio_stream(
         return stream
     else:
         sounddevice = _load_sounddevice()
+        # Some desktop devices report "high" latency of less than one callback.
+        # Queue several blocks so a brief scheduling delay does not break playback.
+        device_latency = sounddevice.query_devices(kind="output")["default_high_output_latency"]
         stream = sounddevice.OutputStream(
             samplerate=samplerate,
             channels=channels,
             blocksize=blocksize,
             dtype=dtype,
             callback=callback,
-            latency='high',  # prefer stability over low latency
+            latency=max(device_latency, 4 * blocksize / samplerate),
         )
         return stream

@@ -14,7 +14,19 @@ from enum import Enum
 from typing import List, Optional, Dict, Any
 
 from .waveforms import WaveformType
-from .modulation import ModulationType, ModulationParams, EnvelopeADSR
+from .modulation import ModulationType, ModulationParams, EnvelopeADSR, rampModulations
+
+
+def _readModulation(data):
+    return ModulationParams(
+        mod_type=ModulationType(data.get("type", "none")),
+        rate=data.get("rate", 1.0),
+        depth=data.get("depth", 0.5),
+    )
+
+
+def _writeModulation(modulation):
+    return {"type": modulation.mod_type.value, "rate": modulation.rate, "depth": modulation.depth}
 
 
 class TransitionType(Enum):
@@ -98,6 +110,17 @@ class PatternSegment:
     smooth_handoffs: Optional[bool] = None
     allow_pulse_rests: Optional[bool] = None
     is_pause: bool = False
+    pulseRate: Optional[float] = None
+    baseModulationA: Optional[ModulationParams] = None
+    baseModulationB: Optional[ModulationParams] = None
+
+    def signalModulation(self, channelIndex, modulation, baseModulations=None):
+        if baseModulations is None:
+            baseModulations = (self.baseModulationA, self.baseModulationB)
+        base = baseModulations[channelIndex]
+        if base is not None and (modulation.mod_type in rampModulations or modulation.mod_type is ModulationType.NONE):
+            return base
+        return modulation
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -106,16 +129,10 @@ class PatternSegment:
             "duration": self.duration,
             "channel_a": self.channel_a.to_dict(),
             "channel_b": self.channel_b.to_dict(),
-            "modulation_a": {
-                "type": self.modulation_a.mod_type.value,
-                "rate": self.modulation_a.rate,
-                "depth": self.modulation_a.depth,
-            },
-            "modulation_b": {
-                "type": self.modulation_b.mod_type.value,
-                "rate": self.modulation_b.rate,
-                "depth": self.modulation_b.depth,
-            },
+            "modulation_a": _writeModulation(self.modulation_a),
+            "modulation_b": _writeModulation(self.modulation_b),
+            **({"base_modulation_a": _writeModulation(self.baseModulationA)} if self.baseModulationA else {}),
+            **({"base_modulation_b": _writeModulation(self.baseModulationB)} if self.baseModulationB else {}),
             "use_envelope": self.use_envelope,
             "envelope": {
                 "attack": self.envelope.attack,
@@ -127,6 +144,7 @@ class PatternSegment:
             "transition_duration": self.transition_duration,
             "gain_contour": self.gain_contour,
             "pulse_pattern": self.pulse_pattern,
+            "pulse_rate": self.pulseRate,
             "channel_sequence": self.channel_sequence,
             "channel_floor": self.channel_floor,
             "smooth_handoffs": self.smooth_handoffs,
@@ -136,8 +154,8 @@ class PatternSegment:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "PatternSegment":
-        mod_a_data = data.get("modulation_a", {})
-        mod_b_data = data.get("modulation_b", {})
+        baseA = data.get("base_modulation_a")
+        baseB = data.get("base_modulation_b")
         env_data = data.get("envelope", {})
 
         return cls(
@@ -146,16 +164,10 @@ class PatternSegment:
             duration=data.get("duration", 10.0),
             channel_a=ChannelConfig.from_dict(data.get("channel_a", {})),
             channel_b=ChannelConfig.from_dict(data.get("channel_b", {})),
-            modulation_a=ModulationParams(
-                mod_type=ModulationType(mod_a_data.get("type", "none")),
-                rate=mod_a_data.get("rate", 1.0),
-                depth=mod_a_data.get("depth", 0.5),
-            ),
-            modulation_b=ModulationParams(
-                mod_type=ModulationType(mod_b_data.get("type", "none")),
-                rate=mod_b_data.get("rate", 1.0),
-                depth=mod_b_data.get("depth", 0.5),
-            ),
+            modulation_a=_readModulation(data.get("modulation_a", {})),
+            modulation_b=_readModulation(data.get("modulation_b", {})),
+            baseModulationA=_readModulation(baseA) if baseA is not None else None,
+            baseModulationB=_readModulation(baseB) if baseB is not None else None,
             use_envelope=data.get("use_envelope", False),
             envelope=EnvelopeADSR(
                 attack=env_data.get("attack", 0.1),
@@ -167,6 +179,7 @@ class PatternSegment:
             transition_duration=data.get("transition_duration", 1.0),
             gain_contour=data.get("gain_contour", []),
             pulse_pattern=data.get("pulse_pattern", ""),
+            pulseRate=data.get("pulse_rate"),
             channel_sequence=data.get("channel_sequence", []),
             channel_floor=data.get("channel_floor", 0.0),
             smooth_handoffs=data.get("smooth_handoffs"),

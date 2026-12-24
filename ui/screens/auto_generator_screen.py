@@ -8,6 +8,7 @@ Allows users to:
 - Preview and save generated sessions
 """
 
+from kivy.clock import Clock
 from kivy.metrics import dp
 
 from ui.widgets.icon_switch import IconSwitch
@@ -20,9 +21,10 @@ from kivymd.uix.button import MDIconButton, MDFillRoundFlatButton
 from ui.widgets.card_container import CardBox
 from kivymd.uix.slider import MDSlider
 from kivymd.uix.menu import MDDropdownMenu
-from kivymd.uix.selectioncontrol import MDCheckbox
 from kivymd.uix.chip import MDChip
 
+from core.audio_engine import AudioEngine
+from core.modulation import rampModulations
 from core.session_generator import (
     SessionGenerator, GeneratorConfig, SessionStyle, IntensityCurve
 )
@@ -31,7 +33,7 @@ from core.session import Session, SessionLibrary
 from core.save_names import named_path, suggest_name
 from ui.widgets.save_dialog import ask_save_name
 from ui.i18n import segment_count, tr
-from ui.signal_labels import waveform_name
+from ui.signal_labels import modulation_name, waveform_name
 
 
 _STYLE_LABELS = {
@@ -57,12 +59,14 @@ _PATTERN_DESCRIPTIONS = {
 class AutoGeneratorScreen(MDScreen):
     """Screen for automatic session generation."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, stream_factory=None, playback_settings=None, **kwargs):
         super().__init__(**kwargs)
         self.name = "auto_generator"
         self._config = GeneratorConfig()
         self._generator = SessionGenerator()
         self._library = SessionLibrary()
+        self._engine = AudioEngine(stream_factory=stream_factory, playback_settings=playback_settings)
+        self._playbackEvent = None
         self._last_session = None
         self._built = False
 
@@ -74,6 +78,10 @@ class AutoGeneratorScreen(MDScreen):
         if not self._built:
             self._build_ui()
             self._built = True
+
+    def on_leave(self):
+        if self._engine.is_playing:
+            self._stop_playback()
 
     def _build_ui(self):
         root = MDBoxLayout(orientation="vertical")
@@ -247,6 +255,9 @@ class AutoGeneratorScreen(MDScreen):
 
         self._scroll.add_widget(content)
         root.add_widget(self._scroll)
+        self._audio_status = MDLabel(size_hint_y=None, height=0, opacity=0, halign="center",
+                                     font_style="Body2")
+        root.add_widget(self._audio_status)
         root.add_widget(self._build_actions())
         self.add_widget(root)
 
@@ -345,12 +356,15 @@ class AutoGeneratorScreen(MDScreen):
             self._dur_label.text = f'{int(value)} {tr("Min")}'
 
     def _on_intensity_change(self, which, value):
-        if which == 'min':
-            self._config.min_intensity = value / 100.0
-            self._min_label.text = f"{int(value)}%"
-        else:
-            self._config.max_intensity = value / 100.0
-            self._max_label.text = f"{int(value)}%"
+        if which == 'min' and value > self._max_slider.value:
+            self._max_slider.value = value
+        elif which == 'max' and value < self._min_slider.value:
+            self._min_slider.value = value
+        low, high = self._min_slider.value, self._max_slider.value
+        self._config.min_intensity = low / 100.0
+        self._config.max_intensity = high / 100.0
+        self._min_label.text = f"{int(low)}%"
+        self._max_label.text = f"{int(high)}%"
 
     def _on_rand_change(self, instance, value):
         self._config.randomness = value / 100.0
@@ -372,12 +386,12 @@ class AutoGeneratorScreen(MDScreen):
 
     def _generate(self, *args):
         """Generate a new session."""
+        self._stop_playback()
         self._config.session_name = tr(_STYLE_LABELS[self._config.style])
         self._last_session = self._generator.generate(self._config)
         for segment in self._last_session.segments:
             name, marker, index = segment.name.rpartition(" (")
             segment.name = f"{tr(name)}{marker}{index}" if marker else tr(segment.name)
-        self._last_session.description = tr("Automatisch erstellt · {style}", style=self._config.session_name)
         self._show_result()
 
         for button in (self._save_btn, self._play_btn):
@@ -401,6 +415,7 @@ class AutoGeneratorScreen(MDScreen):
             text=tr("WAV exportieren"),
             on_release=self._export_wav,
         ))
+        card.add_widget(MDFillRoundFlatButton(text=tr("Player"), on_release=self._openPlayer))
         card.add_widget(MDFillRoundFlatButton(
             text=tr("Technische Details ausblenden") if details else tr("Technische Details anzeigen"),
             md_bg_color=[.21, .23, .28, 1], theme_text_color="Custom",
@@ -455,6 +470,15 @@ class AutoGeneratorScreen(MDScreen):
             description = tr("Sanfter Einstieg") if segment.use_envelope else tr("Gleichmäßiger Verlauf")
             if segment.gain_contour:
                 description += " · " + tr("An- und Abschwellen")
+        modeA, modeB = segment.modulation_a.mod_type, segment.modulation_b.mod_type
+        if modeA in rampModulations or modeB in rampModulations:
+            description = f"A · {modulation_name(modeA)} / B · {modulation_name(modeB)}"
+        channelA, channelB = segment.channel_a, segment.channel_b
+        if channelA.end_frequency is not None and channelB.end_frequency is not None:
+            deltaA = channelA.end_frequency - channelA.frequency
+            deltaB = channelB.end_frequency - channelB.frequency
+            if deltaA * deltaB < 0:
+                description += " · " + tr("Gegenläufige Tonhöhe")
         if segment.channel_sequence:
             routing = tr("Stereo und A/B-Wechsel") if "stereo" in segment.channel_sequence else tr("A/B-Wechsel")
             description += f" · {routing}"
@@ -504,9 +528,48 @@ class AutoGeneratorScreen(MDScreen):
             ask_save_name(tr("WAV speichern"), suggest_name(session.segments, session.name, translate=tr), write_file)
 
     def _play(self, *args):
-        """Switch to player and play the generated session."""
+        if self._engine.is_playing:
+            self._stop_playback()
+            return
+        if not self._last_session:
+            return
+        from kivymd.app import MDApp
+        MDApp.get_running_app().stop_other_audio(self._engine)
+        self._showAudioStatus("")
+        try:
+            self._engine.play_session(self._last_session)
+        except Exception as error:
+            self._engine.stop()
+            self._showAudioStatus(tr("Audioausgabe konnte nicht gestartet werden") + f"\n{error}")
+            return
+        self._play_btn.text = tr("Stoppen")
+        self._playbackEvent = Clock.schedule_interval(self._checkPlayback, .1)
+
+    def _showAudioStatus(self, message):
+        self._audio_status.text = message
+        self._audio_status.opacity = 1 if message else 0
+        self._audio_status.height = dp(44) if message else 0
+
+    def _checkPlayback(self, _dt):
+        if self._engine.audio_fault or self._engine.playback_finished:
+            if not self._engine.audio_fault:
+                self._engine.finish_playback()
+            self._stop_playback()
+            if self._engine.audio_fault:
+                self._showAudioStatus(tr("Wiedergabe gestoppt") + f"\n{self._engine.audio_fault}")
+
+    def _stop_playback(self):
+        if self._playbackEvent is not None:
+            self._playbackEvent.cancel()
+            self._playbackEvent = None
+        if not self._engine.is_stopped:
+            self._engine.stop(fade=True)
+        self._play_btn.text = tr("Abspielen")
+        self._showAudioStatus("")
+
+    def _openPlayer(self, *args):
         if self._last_session:
-            # Navigate to player screen with the session
+            self._stop_playback()
             player = self.manager.get_screen("player")
             player.load_and_play(self._last_session)
             self.manager.current = "player"

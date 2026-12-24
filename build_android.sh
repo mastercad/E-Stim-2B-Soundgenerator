@@ -18,7 +18,7 @@
 #
 # ============================================================
 
-set -e
+set -eo pipefail
 
 echo "============================================================"
 echo "  E-Stim 2B Sound Generator — Android APK Builder"
@@ -119,13 +119,17 @@ echo -e "${YELLOW}[4/5] Baue Android APK...${NC}"
 echo "  (Erster Build kann 15-30 Minuten dauern — SDK/NDK wird heruntergeladen)"
 echo ""
 
-buildozer android debug 2>&1 | tee build.log
+if ! buildozer android debug 2>&1 | tee build.log; then
+    echo -e "${RED}  ✗ Build fehlgeschlagen! Siehe build.log für Details.${NC}"
+    exit 1
+fi
 
 # ─── Schritt 5: Ergebnis ────────────────────────────────────
 echo ""
-APK_PATH=$(find bin/ -name "*.apk" -type f 2>/dev/null | head -1)
+APK_NAME=$(sed -nE 's/.* APK ([^[:space:]]+\.apk) available in the bin directory.*/\1/p' build.log | tail -n 1)
+APK_PATH="bin/$APK_NAME"
 
-if [ -n "$APK_PATH" ]; then
+if [ -n "$APK_NAME" ] && [ -f "$APK_PATH" ]; then
     APK_SIZE=$(du -h "$APK_PATH" | cut -f1)
     echo "============================================================"
     echo -e "${GREEN}  ✓ APK erfolgreich gebaut!${NC}"

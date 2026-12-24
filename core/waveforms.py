@@ -23,6 +23,18 @@ class WaveformType(Enum):
     BURST = "burst"
 
 
+def sweepCycles(times, start, end, duration):
+    cycles = start * times
+    if end is not None and duration > 0:
+        sweepTime = np.clip(times, 0, duration)
+        cycles += (end - start) * sweepTime * (times - .5 * sweepTime) / duration
+    return cycles
+
+
+def sweepFrequency(time, start, end, duration):
+    return start if end is None else start + (end - start) * min(1, max(0, time / duration))
+
+
 class WaveformGenerator:
     """
     Generates audio waveforms suitable for E-Stim 2B input.
@@ -112,9 +124,11 @@ class WaveformGenerator:
     def render_at(self, waveform_type: WaveformType, times: np.ndarray, frequency: float,
                   amplitude: float, duty_cycle: float, duration: float,
                   phase_offset: float = 0.0, end_frequency=None) -> np.ndarray:
-        cycles = frequency * times
-        if end_frequency is not None and duration > 0:
-            cycles += 0.5 * (end_frequency - frequency) * times ** 2 / duration
+        if waveform_type is WaveformType.CHIRP:
+            waveform_type = WaveformType.SINE
+            if end_frequency is None:
+                end_frequency = 2 * frequency
+        cycles = sweepCycles(times, frequency, end_frequency, duration)
         phase = 2 * np.pi * cycles + phase_offset
         return self._render(waveform_type, phase, times, frequency, amplitude, duty_cycle, duration)
 
@@ -127,7 +141,7 @@ class WaveformGenerator:
             WaveformType.PULSE: lambda p: self._pulse(p, duty_cycle),
             WaveformType.NOISE: lambda p: self._noise(len(p)),
             WaveformType.CHIRP: lambda p: self._chirp(t, frequency, frequency * 2, duration),
-            WaveformType.BURST: lambda p: self._burst(t, frequency, duty_cycle),
+            WaveformType.BURST: lambda p: self._burst(t, frequency, duty_cycle, p),
         }
 
         generator = generators.get(waveform_type)
@@ -201,15 +215,14 @@ class WaveformGenerator:
         return np.sin(phase)
 
     @staticmethod
-    def _burst(t: np.ndarray, frequency: float, duty_cycle: float) -> np.ndarray:
+    def _burst(t: np.ndarray, frequency: float, duty_cycle: float, phase: np.ndarray) -> np.ndarray:
         """
         Burst pattern - periodic bursts of sine waves.
         duty_cycle controls the on/off ratio of the burst envelope.
         """
         burst_freq = frequency / 10  # Burst rate is 1/10 of carrier
         envelope = np.where((burst_freq * t % 1.0) < duty_cycle, 1.0, 0.0)
-        carrier = np.sin(2 * np.pi * frequency * t)
-        return carrier * envelope
+        return np.sin(phase) * envelope
 
 
 class StereoWaveformGenerator:

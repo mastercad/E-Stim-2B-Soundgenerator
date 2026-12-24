@@ -187,6 +187,56 @@ class AutoGeneratorExportTests(unittest.TestCase):
             Clock.tick()
             start.assert_not_called()
 
+    def test_auto_generator_plays_samples_without_leaving_its_screen(self):
+        import numpy as np
+        from kivy.uix.screenmanager import ScreenManager
+        from kivymd.app import MDApp
+
+        from core import audio_engine
+        from core.android_audio import BUFFERED_AUDIO_TRACK
+        from core.session import Session
+        from core.session_generator import SessionStyle
+        from core.session_render import SessionRenderer
+        from ui.screens.auto_generator_screen import AutoGeneratorScreen
+
+        app = MDApp()
+        self.addCleanup(app.stop)
+        manager = ScreenManager()
+        stream = Mock(abort_on_stop=False)
+        factory = Mock(return_value=stream)
+        screen = AutoGeneratorScreen(stream_factory=factory)
+        manager.add_widget(screen)
+        screen._config.total_duration = 5
+        screen._config.style = SessionStyle.TEASING
+        screen._generate()
+        stored = Session.from_dict(screen._last_session.to_dict())
+        self.assertIsNotNone(SessionRenderer(stored, stored.sample_rate).level_ceiling)
+        output = np.empty((2048, 2), dtype=np.float32)
+
+        with patch.object(audio_engine, "HAS_AUDIO", True), patch.object(
+            app, "stop_other_audio", create=True
+        ):
+            screen._play_btn.dispatch("on_release")
+        self.addCleanup(screen._stop_playback)
+        callback = factory.call_args.kwargs["callback"]
+        for _ in range(10):
+            callback(output, len(output), BUFFERED_AUDIO_TRACK, None)
+            if np.any(output):
+                break
+        self.assertIs(manager.current_screen, screen)
+        self.assertTrue(screen._engine.is_playing)
+        self.assertIsNone(screen._engine.audio_fault)
+        self.assertTrue(np.any(output))
+
+        def finish_fade(_timeout):
+            callback(output, len(output), BUFFERED_AUDIO_TRACK, None)
+            return screen._engine._output_silent.is_set()
+
+        with patch.object(screen._engine._output_silent, "wait", side_effect=finish_fade):
+            screen._play_btn.dispatch("on_release")
+        self.assertTrue(screen._engine.is_stopped)
+        self.assertIsNone(screen._engine.audio_fault)
+
     def test_generated_session_exports_named_stereo_wav_to_library(self):
         from kivy.clock import Clock
         from kivy.core.window import Window

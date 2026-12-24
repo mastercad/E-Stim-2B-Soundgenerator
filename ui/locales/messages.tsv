@@ -80,6 +80,9 @@ WAV-Datei löschen?	Delete WAV file?	Supprimer le fichier WAV ?	¿Eliminar el ar
 Session löschen?	Delete session?	Supprimer la session ?	¿Eliminar la sesión?	Excluir a sessão?	Удалить сеанс?	要刪除工作階段嗎？
 „{name}“ wirklich löschen?	Delete “{name}”?	Supprimer « {name} » ?	¿Eliminar «{name}»?	Excluir “{name}”?	Удалить «{name}»?	要刪除「{name}」嗎？
 Löschen	Delete	Supprimer	Eliminar	Excluir	Удалить	刪除
+Segment löschen?	Delete segment?	Supprimer le segment ?	¿Eliminar el segmento?	Excluir o segmento?	Удалить сегмент?	要刪除片段嗎？
+Endfrequenz (Hz)	End frequency (Hz)	Fréquence finale (Hz)	Frecuencia final (Hz)	Frequência final (Hz)	Конечная частота (Гц)	結束頻率（Hz）
+Konstant	Constant	Constante	Constante	Constante	Постоянно	固定
 Fehler beim Löschen	Could not delete	Échec de la suppression	Error al eliminar	Erro ao excluir	Ошибка удаления	刪除失敗
 Entspannung	Relaxation	Relaxation	Relajación	Relaxamento	Расслабление	放鬆
 Rhythmisch	Rhythmic	Rythmique	Rítmico	Rítmico	Ритмичный	節奏
@@ -104,10 +107,26 @@ Wechselnde Akzente	Alternating accents	Accents alternés	Acentos alternados	Acen
 Pulse mit klaren Pausen	Pulses with distinct pauses	Impulsions avec pauses nettes	Pulsos con pausas marcadas	Pulsos com pausas nítidas	Импульсы с явными паузами	有明顯間隔的脈衝
 Stil	Style	Style	Estilo	Estilo	Стиль	風格
 Pegelverlauf	Level curve	Courbe de niveau	Curva de nivel	Curva de nível	Кривая уровня	音量曲線
+Segmentdaten	Segment details	Détails du segment	Datos del segmento	Dados do segmento	Сегмент	片段資料
+Frequenzverlauf	Frequency sweep	Balayage de fréquence	Barrido de frecuencia	Varredura de frequência	Изменение частоты	頻率掃描
+Frequenz 1 (Hz)	Frequency 1 (Hz)	Fréquence 1 (Hz)	Frecuencia 1 (Hz)	Frequência 1 (Hz)	Частота 1 (Гц)	頻率 1（Hz）
+Frequenz 2 (Hz)	Frequency 2 (Hz)	Fréquence 2 (Hz)	Frecuencia 2 (Hz)	Frequência 2 (Hz)	Частота 2 (Гц)	頻率 2（Hz）
+Zwei unterschiedliche Frequenzen eingeben	Enter two different frequencies	Saisir deux fréquences différentes	Indica dos frecuencias distintas	Digite duas frequências diferentes	Введите две разные частоты	輸入兩個不同的頻率
+WAV-/Verlaufdauer	WAV and sweep duration	Durée WAV et balayage	Duración WAV y barrido	Duração WAV e varredura	Длительность WAV и развертки	WAV 與掃描時長
+Startfrequenz	Start frequency	Fréquence initiale	Frecuencia inicial	Frequência inicial	Частота старта	起始頻率
+Leer für konstante Frequenz	Blank for constant frequency	Vide pour une fréquence fixe	Vacío para frecuencia fija	Vazio para frequência fixa	Пусто для постоянной частоты	留空則頻率固定
+Ansteigen	Rise	Monter	Subir	Subir	Рост	上升
+Abfallen	Fall	Descendre	Bajar	Descer	Спад	下降
+Rampendauer (s)	Ramp time (s)	Durée de rampe (s)	Duración de rampa (s)	Duração da rampa (s)	Длительность (с)	漸變時間（秒）
+Tastgrad	Duty cycle	Rapport cyclique	Ciclo útil	Ciclo ativo	Заполнение	工作週期
+Rate (Hz)	Rate (Hz)	Fréquence (Hz)	Frecuencia (Hz)	Frequência (Hz)	Частота (Гц)	頻率（Hz）
+Tiefe (%)	Depth (%)	Profondeur (%)	Profundidad (%)	Profundidade (%)	Глубина (%)	深度（%）
+Gegenläufige Tonhöhe	Opposing pitch	Fréquences opposées	Frecuencias opuestas	Frequências opostas	Встречные частоты	反向音高
 Automatisch	Automatic	Automatique	Automático	Automático	Авто	自動
 Pausensegmente einfügen	Insert pauses	Insérer des pauses	Insertar pausas	Inserir pausas	Вставить паузы	插入暫停片段
 Parameter	Parameters	Paramètres	Parámetros	Parâmetros	Параметры	參數
 Dauer	Duration	Durée	Duración	Duração	Время	長度
+WAV-Dauer	WAV duration	Durée du WAV	Duración WAV	Duração WAV	Длина WAV	WAV 長度
 Min. Intensität	Min. intensity	Intensité min.	Intensidad mín.	Intensidade mín.	Мин. уровень	最低強度
 Max. Intensität	Max. intensity	Intensité max.	Intensidad máx.	Intensidade máx.	Макс. уровень	最高強度
 Zufälligkeit	Randomness	Aléatoire	Aleatoriedad	Aleatoriedade	Случайность	隨機程度

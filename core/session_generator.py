@@ -15,7 +15,7 @@ from enum import Enum
 from typing import List, Optional, Tuple
 
 from .waveforms import WaveformType
-from .modulation import ModulationType, ModulationParams, EnvelopeADSR, fm_time_offset
+from .modulation import ModulationType, ModulationParams, EnvelopeADSR, rampModulations, fm_time_offset
 from .patterns import PatternSegment, ChannelConfig, TransitionType
 from .session import Session
 from .session_render import SessionRenderer
@@ -269,6 +269,9 @@ class SessionGenerator:
         Returns a Session object with all segments configured.
         """
         cfg = config or self.config
+        maximum = float(np.clip(cfg.max_intensity, 0.0, 1.0))
+        minimum = float(np.clip(cfg.min_intensity, 0.0, maximum))
+        cfg = replace(cfg, min_intensity=minimum, max_intensity=maximum)
 
         session = Session(
             name=cfg.session_name,
@@ -322,6 +325,11 @@ class SessionGenerator:
         if cfg.allow_pauses and cfg.style.allows_pause_segments:
             insert_pause_segments(session, random)
         plan_generated_transitions(session)
+        for segment in session.segments:
+            if not segment.is_pause:
+                for modulation in (segment.modulation_a, segment.modulation_b):
+                    if modulation.mod_type in rampModulations:
+                        modulation.rate = 1 / segment.duration
         return session
 
     @staticmethod
@@ -374,7 +382,8 @@ class SessionGenerator:
             blend = positions - left
             blend = blend * blend * (3 - 2 * blend)
             raw = .58 + contrast * (values[left] * (1 - blend) + values[left + 1] * blend)
-            return (cfg.min_intensity + raw * (cfg.max_intensity - cfg.min_intensity)).tolist()
+            return (cfg.min_intensity + np.clip(raw, 0.0, 1.0)
+                    * (cfg.max_intensity - cfg.min_intensity)).tolist()
 
         curves = {
             IntensityCurve.LINEAR_UP: t,
@@ -601,17 +610,16 @@ class SessionGenerator:
             rate_lo, rate_hi = profile['mod_rate_range']
             mod_a.rate = random.uniform(rate_lo, rate_hi)
 
-        sign = 1 if index % 2 == 0 else -1
         lo, hi = profile['freq_range']
         glide = profile['max_freq_drift']
-        end_a = float(np.clip(freq_a * (1 + sign * glide), lo, hi))
-        end_b = float(np.clip(freq_b * (1 + sign * glide * .7), lo, hi))
-        if end_a == freq_a:
-            end_a = float(np.clip(freq_a * (1 - sign * glide), lo, hi))
-        if end_b == freq_b:
-            end_b = float(np.clip(freq_b * (1 - sign * glide * .7), lo, hi))
+        freq_a, end_a = self._directedGlide(freq_a, lo, hi, glide, random.choice((-1, 0, 1)))
+        freq_b, end_b = self._directedGlide(freq_b, lo, hi, glide * .7, random.choice((-1, 0, 1)))
 
         use_envelope = cfg.use_envelopes and random.random() < cfg.envelope_probability
+        depthRange = (.12, .22) if not cfg.style.allows_pause_segments else (.25, .75)
+        pulseRate = mod_a.rate if pulse_pattern else None
+        mod_a, baseA = self._levelVariation(mod_a, duration, depthRange)
+        mod_b, baseB = self._levelVariation(mod_b, duration, depthRange)
         envelope = (self._generate_envelope(cfg, duration, intensity)
                     if use_envelope else EnvelopeADSR())
 
@@ -643,15 +651,38 @@ class SessionGenerator:
             ),
             modulation_a=mod_a,
             modulation_b=mod_b,
+            baseModulationA=baseA,
+            baseModulationB=baseB,
             use_envelope=use_envelope,
             gain_contour=contour,
             pulse_pattern=pulse_pattern,
+            pulseRate=pulseRate,
             envelope=envelope,
             transition=transition,
             transition_duration=min(transition_dur, duration * 0.3),
         )
 
         return segment
+
+    @staticmethod
+    def _directedGlide(start, lower, upper, amount, direction):
+        if not direction or lower == upper:
+            return start, start
+        span = min(start * amount, upper - lower)
+        if direction > 0:
+            start = min(start, upper - span)
+        else:
+            start = max(start, lower + span)
+        return start, min(upper, max(lower, start + direction * span))
+
+    @staticmethod
+    def _levelVariation(modulation, duration, depthRange):
+        choice = random.choice((None, ModulationType.RAMP_UP, ModulationType.RAMP_DOWN))
+        if modulation.mod_type in rampModulations:
+            modulation = replace(modulation, mod_type=ModulationType.NONE)
+        if choice is None:
+            return modulation, None
+        return ModulationParams(choice, 1 / duration, random.uniform(*depthRange)), modulation
 
     # ── Style-strict selection helpers ────────────────────────────────
 
@@ -727,6 +758,7 @@ class SessionGenerator:
         if prev_segment is not None:
             prev_mod = (prev_segment.modulation_a if channel == 'a'
                         else prev_segment.modulation_b)
+            prev_mod = prev_segment.signalModulation(0 if channel == 'a' else 1, prev_mod)
             if prev_mod.mod_type in allowed and random.random() < 0.35:
                 new_rate = prev_mod.rate * random.uniform(0.85, 1.15)
                 new_depth = prev_mod.depth * random.uniform(0.85, 1.15)

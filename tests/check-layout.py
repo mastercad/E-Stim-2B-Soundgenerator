@@ -15,6 +15,7 @@ from kivymd.uix.button import BaseButton
 from kivymd.uix.label import MDIcon, MDLabel
 
 from core.patterns import PatternSegment
+from core.modulation import ModulationType
 from core.session import Session, SessionLibrary
 from ui.screens.home_screen import MenuCard
 
@@ -23,6 +24,7 @@ STATES = (
     ("home", None), ("home", "drawer"), ("home", "exit"),
     ("generator", None), ("generator", "controls"), ("generator", "save"),
     ("session_builder", None), ("session_builder", "editor"),
+    ("session_builder", "editor-b"), ("session_builder", "editor-segment"),
     ("auto_generator", None), ("auto_generator", "result"),
     ("player", None), ("player", "controls"),
     ("library", None), ("library", "saved"), ("library", "delete"),
@@ -55,9 +57,17 @@ class LayoutCheck(EStimSoundGeneratorApp):
 
     def prepare(self, _dt):
         screen = self.sm.current_screen
-        if self.variant == "editor":
+        if self.variant in ("editor", "editor-b", "editor-segment"):
             screen._add_segment()
-            screen._edit_segment(screen._session.segments[0])
+            editor = screen._edit_segment(screen._session.segments[0])
+            if self.variant == "editor-b":
+                editor.content_cls.selectTab("b")
+                editor.content_cls.channels["b"].selectMode(ModulationType.RAMP_DOWN)
+                sweep = editor.content_cls.channels["b"].frequencySweep
+                sweep.selectDirection(-1)
+                sweep.endpoint.text = "400"
+            elif self.variant == "editor-segment":
+                editor.content_cls.selectTab("segment")
         elif self.variant == "save":
             screen._export_wav()
         elif self.variant == "result":
@@ -78,7 +88,8 @@ class LayoutCheck(EStimSoundGeneratorApp):
         if self.variant in ("controls", "result", "about"):
             scroll = next(widget for widget in screen.walk(restrict=True) if isinstance(widget, ScrollView))
             scroll.scroll_y = 0
-        delay = 2.4 if self.screenshots and self.variant == "editor" else .28
+        is_editor = self.variant in ("editor", "editor-b", "editor-segment")
+        delay = 2.4 if self.screenshots and is_editor else .5 if is_editor else .28
         Clock.schedule_once(self.inspect, delay)
 
     def inspect(self, _dt):

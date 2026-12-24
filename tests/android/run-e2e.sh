@@ -63,6 +63,8 @@ for attempt in 1 2 3 4 5; do
 done
 tap_sent=false
 back_sent=false
+generator_tap_sent=false
+background_sent=false
 deadline=$((SECONDS + 120))
 while (( SECONDS < deadline )); do
     if [[ "$tap_sent" = false ]] && grep -q 'ESTIM_E2E_WAITING_FOR_TAP' "$logfile"; then
@@ -75,9 +77,20 @@ while (( SECONDS < deadline )); do
         "${adb[@]}" shell input keyevent KEYCODE_BACK
         back_sent=true
     fi
+    if [[ "$generator_tap_sent" = false ]] && grep -q 'ESTIM_E2E_WAITING_FOR_GENERATOR_TAP' "$logfile"; then
+        read -r x y < <(awk '/ESTIM_E2E_WAITING_FOR_GENERATOR_TAP/ { print $(NF-1), $NF; exit }' "$logfile")
+        "${adb[@]}" shell input swipe "$x" "$y" "$x" "$y" 120
+        generator_tap_sent=true
+    fi
+    if [[ "$background_sent" = false ]] && grep -q 'ESTIM_E2E_WAITING_FOR_BACKGROUND' "$logfile"; then
+        "${adb[@]}" shell input keyevent KEYCODE_HOME
+        sleep 1
+        "${adb[@]}" shell am start -W -n "$package/org.kivy.android.PythonActivity"
+        background_sent=true
+    fi
     if grep -q 'ESTIM_E2E_PASS' "$logfile"; then
         grep 'ESTIM_E2E_' "$logfile"
-        [[ "$tap_sent" = true && "$back_sent" = true ]]
+        [[ "$tap_sent" = true && "$back_sent" = true && "$generator_tap_sent" = true && "$background_sent" = true ]]
         exit
     fi
     if grep -Eq '^[IWEF]/python.*Traceback|>>> org\.estim2b\.estim2bsoundgene2e <<<' "$logfile"; then

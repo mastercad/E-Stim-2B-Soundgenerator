@@ -30,7 +30,7 @@ class ModulationType(Enum):
     WAVE = "wave"           # Wave-shaped intensity
 
 
-RAMP_MODULATIONS = (ModulationType.RAMP_UP, ModulationType.RAMP_DOWN)
+rampModulations = (ModulationType.RAMP_UP, ModulationType.RAMP_DOWN)
 
 
 @dataclass
@@ -235,7 +235,7 @@ class Modulator:
         Uses absolute time so the ramp progresses across buffers.
         ``rate`` controls the ramp speed: full ramp duration = 1/rate seconds.
         """
-        ramp_duration = max(1.0 / max(params.rate, 0.01), 0.1)
+        ramp_duration = max(1.0 / params.rate, 0.1) if params.rate > 0 else 100.0
         ramp = np.clip(t / ramp_duration, 0.0, 1.0)
         base = 1.0 - params.depth
         mod = base + params.depth * ramp
@@ -249,7 +249,7 @@ class Modulator:
         Uses absolute time so the ramp progresses across buffers.
         ``rate`` controls the ramp speed: full ramp duration = 1/rate seconds.
         """
-        ramp_duration = max(1.0 / max(params.rate, 0.01), 0.1)
+        ramp_duration = max(1.0 / params.rate, 0.1) if params.rate > 0 else 100.0
         ramp = np.clip(1.0 - t / ramp_duration, 0.0, 1.0)
         base = 1.0 - params.depth
         mod = base + params.depth * ramp

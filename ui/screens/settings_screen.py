@@ -12,21 +12,30 @@ from ui.widgets.icon_label import with_icon
 from kivymd.uix.screen import MDScreen
 from kivymd.uix.boxlayout import MDBoxLayout
 from kivymd.uix.label import MDLabel
-from kivymd.uix.button import MDFlatButton, MDIconButton
+from kivymd.uix.button import MDIconButton
 from ui.widgets.card_container import CardBox
 from kivymd.uix.slider import MDSlider
 from ui.widgets.icon_switch import IconSwitch
-from kivymd.uix.menu import MDDropdownMenu
+from core.audio_engine import PlaybackSettings
 from ui.i18n import tr
 
 
 class SettingsScreen(MDScreen):
     """Application settings screen."""
 
-    def __init__(self, **kwargs):
+    def __init__(self, playback_settings=None, audio_config=None, version="", **kwargs):
         super().__init__(**kwargs)
         self.name = "settings"
+        self._playbackSettings = playback_settings or PlaybackSettings()
+        self._audioConfig = audio_config
+        self._version = version
         self._built = False
+
+    def _setAudioSetting(self, name, value):
+        setattr(self._playbackSettings, name, value)
+        if self._audioConfig is not None:
+            self._audioConfig.set("audio", name, int(value) if isinstance(value, bool) else value)
+            self._audioConfig.write()
 
     def _open_nav(self):
         from kivymd.app import MDApp
@@ -79,17 +88,22 @@ class SettingsScreen(MDScreen):
 
         # Sample rate
         sr_box = MDBoxLayout(size_hint_y=None, height=dp(40))
-        sr_box.add_widget(MDLabel(text=tr("Sample Rate"), size_hint_x=0.4))
-        sr_btn = MDFlatButton(text="44100 Hz", size_hint_x=0.6)
-        sr_box.add_widget(sr_btn)
+        sr_box.add_widget(MDLabel(text=tr("Sample Rate"), size_hint_x=0.7))
+        sr_box.add_widget(MDLabel(text="44100 Hz", size_hint_x=0.3, halign="right"))
         audio_card.add_widget(sr_box)
 
         # Buffer size
         buf_box = MDBoxLayout(size_hint_y=None, height=dp(50))
         buf_box.add_widget(MDLabel(text=tr("Buffer-Größe"), size_hint_x=0.43))
-        buf_slider = MDSlider(min=256, max=4096, value=2048, size_hint_x=0.37)
-        buf_label = MDLabel(text="2048", size_hint_x=0.2, halign="right", font_style="Caption")
-        buf_slider.bind(value=lambda i, v: setattr(buf_label, 'text', str(int(v))))
+        buffer_size = self._playbackSettings.buffer_size
+        buf_slider = MDSlider(min=256, max=4096, step=256, value=buffer_size, size_hint_x=0.37)
+        buf_label = MDLabel(text=str(buffer_size), size_hint_x=0.2, halign="right", font_style="Caption")
+
+        def updateBuffer(_, value):
+            buf_label.text = str(int(value))
+            self._setAudioSetting("buffer_size", int(value))
+
+        buf_slider.bind(value=updateBuffer)
         buf_box.add_widget(buf_slider)
         buf_box.add_widget(buf_label)
         audio_card.add_widget(buf_box)
@@ -110,9 +124,16 @@ class SettingsScreen(MDScreen):
         # Max amplitude
         max_amp_box = MDBoxLayout(size_hint_y=None, height=dp(50))
         max_amp_box.add_widget(MDLabel(text=tr("Max. Amplitude"), size_hint_x=0.43))
-        max_amp_slider = MDSlider(min=10, max=100, value=90, size_hint_x=0.37)
-        max_amp_label = MDLabel(text="90%", size_hint_x=0.2, halign="right", font_style="Caption")
-        max_amp_slider.bind(value=lambda i, v: setattr(max_amp_label, 'text', f"{int(v)}%"))
+        max_amplitude = round(self._playbackSettings.max_amplitude * 100)
+        max_amp_slider = MDSlider(min=0, max=100, step=1, value=max_amplitude, size_hint_x=0.37)
+        max_amp_label = MDLabel(text=f"{max_amplitude}%", size_hint_x=0.2,
+                                halign="right", font_style="Caption")
+
+        def updateAmplitude(_, value):
+            max_amp_label.text = f"{int(value)}%"
+            self._setAudioSetting("max_amplitude", value / 100)
+
+        max_amp_slider.bind(value=updateAmplitude)
         max_amp_box.add_widget(max_amp_slider)
         max_amp_box.add_widget(max_amp_label)
         safety_card.add_widget(max_amp_box)
@@ -123,7 +144,11 @@ class SettingsScreen(MDScreen):
         soft_start_box.add_widget(MDLabel(text=tr("Sanfter Start (Fade-In)"), size_hint_x=0.6))
         soft_start_switch = IconSwitch(icon_active="check", icon_inactive="close")
         soft_start_box.add_widget(soft_start_switch)
-        Clock.schedule_once(lambda dt: setattr(soft_start_switch, 'active', True), 0)
+        def configureSoftStart(_):
+            soft_start_switch.active = self._playbackSettings.soft_start
+            soft_start_switch.bind(active=lambda _, value: self._setAudioSetting("soft_start", value))
+
+        Clock.schedule_once(configureSoftStart, 0)
         safety_card.add_widget(soft_start_box)
 
         safety_note = MDLabel(
@@ -160,8 +185,9 @@ class SettingsScreen(MDScreen):
 
         # ─── About ───────────────────────────────────────
         about_card = self._build_section(tr("Info"))
+        title = f"E-Stim 2B Sound Generator {self._version}".rstrip()
         about_card.add_widget(MDLabel(
-            text="E-Stim 2B Sound Generator v1.1.0\n\n" + tr(
+            text=title + "\n\n" + tr(
                 "Erstellt individuelle Audio-Stimulationsmuster\n"
                 "für das E-Stim 2B Elektrostimulationsgerät."
             ),

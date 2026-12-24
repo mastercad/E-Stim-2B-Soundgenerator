@@ -17,7 +17,7 @@ source.include_exts = py,png,jpg,kv,atlas,json,tsv,otf,txt
 source.exclude_dirs = sessions,exports,packaging,tests,playStore,build,dist,bin
 
 # (str) Application versioning
-version = 1.1.1
+version = 1.1.11
 
 # (list) Application requirements
 # Note: sounddevice is NOT included - Android uses AudioTrack via pyjnius instead

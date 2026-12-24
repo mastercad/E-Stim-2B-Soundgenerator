@@ -34,10 +34,10 @@ from ui.signal_labels import modulation_name, waveform_name
 class PlayerScreen(MDScreen):
     """Session player with real-time modification controls."""
 
-    def __init__(self, stream_factory=None, **kwargs):
+    def __init__(self, stream_factory=None, playback_settings=None, **kwargs):
         super().__init__(**kwargs)
         self.name = "player"
-        self._engine = AudioEngine(stream_factory=stream_factory)
+        self._engine = AudioEngine(stream_factory=stream_factory, playback_settings=playback_settings)
         self._session = None
         self._wav_info = None
         self._update_event = None
@@ -436,6 +436,9 @@ class PlayerScreen(MDScreen):
         self._cancel_autoplay()
         if self._engine.is_playing:
             self._engine.pause()
+            if self._engine.audio_fault:
+                self._show_audio_status(tr("Wiedergabe gestoppt") + f"\n{self._engine.audio_fault}")
+            self._update_ui(0)
             return
 
         self._show_audio_status("")
@@ -448,8 +451,10 @@ class PlayerScreen(MDScreen):
                 self._engine.play_wav(self._wav_info["filepath"])
             elif self._session:
                 self._engine.play_session(self._session)
+                self._vol_slider.value = self._engine.live_params.master_volume * 100
             else:
                 self._engine.play_free()
+            self._update_ui(0)
         except Exception as error:
             self._engine.stop()
             self._show_audio_status(tr("Audioausgabe konnte nicht gestartet werden") + f"\n{error}")
@@ -581,7 +586,7 @@ class PlayerScreen(MDScreen):
             self._play_btn.icon = "play"
 
         # Update progress
-        if (self._session or self._wav_info) and self._engine.is_playing:
+        if (self._session or self._wav_info) and not self._engine.is_stopped:
             total = self._engine.session_duration
             pos = self._engine.position
             if total > 0:

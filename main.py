@@ -16,6 +16,7 @@ Usage:
 import os
 import sys
 from collections import deque
+from configparser import ConfigParser
 from time import monotonic
 
 # Ensure the project root is on the Python path
@@ -27,6 +28,8 @@ if PROJECT_ROOT not in sys.path:
 os.environ.setdefault("KIVY_LOG_LEVEL", "info")
 if "ANDROID_ARGUMENT" in os.environ:
     os.environ.setdefault("SDL_ANDROID_TRAP_BACK_BUTTON", "1")
+    os.environ.setdefault("SDL_TOUCH_MOUSE_EVENTS", "0")
+    os.environ.setdefault("SDL_MOUSE_TOUCH_EVENTS", "0")
 
 from kivy.config import Config
 Config.set("graphics", "width", "420")
@@ -43,6 +46,7 @@ from kivy.core.window import Window
 from kivy.uix.modalview import ModalView
 from kivy.uix.screenmanager import ScreenManager, NoTransition
 from kivy.utils import platform
+from kivy.logger import Logger
 
 from kivymd.app import MDApp
 from kivymd.uix.boxlayout import MDBoxLayout
@@ -55,6 +59,7 @@ from kivymd.uix.menu import MDDropdownMenu
 
 # Import screens
 from core.audio_output import SharedAudioOutput
+from core.audio_engine import PlaybackSettings
 from ui.screens.home_screen import HomeScreen
 from ui.screens.generator_screen import GeneratorScreen
 from ui.screens.session_builder_screen import SessionBuilderScreen
@@ -76,13 +81,33 @@ class EStimSoundGeneratorApp(MDApp):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._audio_output = SharedAudioOutput()
+        self._playbackSettings = PlaybackSettings()
         self._pending_android_backs = deque()
         self.title = "E-Stim 2B Sound Generator"
         self.icon = ""  # TODO: Add app icon
 
+    def get_application_config(self, defaultpath="%(appdir)s/%(appname)s.ini"):
+        return os.path.join(self.user_data_dir, "audio.ini")
+
+    def build_config(self, config):
+        config.setdefaults("audio", {"buffer_size": "2048", "max_amplitude": ".9", "soft_start": "1"})
+
     def build(self):
         configure(system_languages())
         configure_fonts(self.theme_cls)
+        if self.config is not None:
+            for name, read in (
+                ("buffer_size", int), ("max_amplitude", float), ("soft_start", lambda value: value == "1")
+            ):
+                try:
+                    value = read(self.config.get("audio", name))
+                except ValueError:
+                    continue
+                if name == "buffer_size" and not 256 <= value <= 4096:
+                    continue
+                if name == "max_amplitude" and not 0 <= value <= 1:
+                    continue
+                setattr(self._playbackSettings, name, value)
 
         # Theme configuration
         self.theme_cls.theme_style = "Dark"
@@ -103,6 +128,19 @@ class EStimSoundGeneratorApp(MDApp):
 
         return root
 
+    @staticmethod
+    def _appVersion():
+        if platform == "android":
+            from jnius import autoclass
+
+            activity = autoclass("org.kivy.android.PythonActivity").mActivity
+            packageInfo = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0)
+            return packageInfo.versionName
+
+        spec = ConfigParser(interpolation=None)
+        spec.read(os.path.join(PROJECT_ROOT, "buildozer.spec"), encoding="utf-8")
+        return spec.get("app", "version", fallback="")
+
     def _build_root(self):
         """Build the root widget with navigation drawer and screen manager."""
 
@@ -117,12 +155,13 @@ class EStimSoundGeneratorApp(MDApp):
 
         # Register all screens
         self.sm.add_widget(HomeScreen())
-        self.sm.add_widget(GeneratorScreen(stream_factory=self._audio_output.open))
-        self.sm.add_widget(SessionBuilderScreen(stream_factory=self._audio_output.open))
-        self.sm.add_widget(AutoGeneratorScreen())
-        self.sm.add_widget(PlayerScreen(stream_factory=self._audio_output.open))
+        for screen_type in (GeneratorScreen, SessionBuilderScreen, AutoGeneratorScreen, PlayerScreen):
+            self.sm.add_widget(screen_type(stream_factory=self._audio_output.open,
+                                           playback_settings=self._playbackSettings))
         self.sm.add_widget(LibraryScreen())
-        self.sm.add_widget(SettingsScreen())
+        version = self._appVersion()
+        self.sm.add_widget(SettingsScreen(playback_settings=self._playbackSettings,
+                                           audio_config=self.config, version=version))
 
         nav_layout.add_widget(self.sm)
 
@@ -151,7 +190,7 @@ class EStimSoundGeneratorApp(MDApp):
             height="36dp",
         ))
         header.add_widget(MDLabel(
-            text="Sound Generator v1.1.0",
+            text=f"Sound Generator v{version}" if version else "Sound Generator",
             font_style="Caption",
             theme_text_color="Custom",
             text_color=[0.5, 0.5, 0.5, 1],
@@ -226,6 +265,17 @@ class EStimSoundGeneratorApp(MDApp):
 
             Window.bind(on_keyboard=self._on_android_keyboard)
             configure_android_window(self._on_android_system_back)
+
+    def on_pause(self):
+        if platform == "android":
+            Logger.info("Audio: Android app moved to the background")
+            player = self.sm.get_screen("player")
+            player._cancel_autoplay()
+            self.stop_other_audio(player._engine)
+            if player._engine.is_playing:
+                player._toggle_play()
+            self._audio_output.close()
+        return True
 
     def _on_android_keyboard(self, _window, key, *_args):
         if key == 27:
@@ -305,7 +355,7 @@ class EStimSoundGeneratorApp(MDApp):
 def main():
     """Application entry point."""
     print("=" * 50)
-    print("  E-Stim 2B Sound Generator v1.1.0")
+    print("  E-Stim 2B Sound Generator")
     print("  Cross-Platform Audio Stimulation Tool")
     print("=" * 50)
     print()

@@ -6,6 +6,34 @@ from kivy.utils import platform
 from kivymd.uix.slider import MDSlider
 
 
+class FrequencySlider(MDSlider):
+    """Track horizontal movement from the current frequency."""
+
+    def on_touch_down(self, touch):
+        if self.disabled or not self.collide_point(*touch.pos):
+            return
+        if touch.is_mouse_scrolling:
+            return super().on_touch_down(touch)
+        touch.ud[self.uid] = (touch.x, self.value_normalized)
+        touch.grab(self)
+        self.active = True
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is self:
+            origin, original = touch.ud[self.uid]
+            fraction = original + (touch.x - origin) / max(1, self.width - 2 * self.padding)
+            self.value_normalized = min(1, max(0, fraction))
+            return True
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            self.on_touch_move(touch)
+            touch.ungrab(self)
+            self.active = False
+            return True
+
+
 class SliderFriendlyScrollView(ScrollView):
     """Keep vertical touch gestures in ScrollView until their intent is known."""
 

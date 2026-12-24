@@ -7,7 +7,7 @@ from zlib import crc32
 
 import numpy as np
 
-from .modulation import Modulator, ModulationType, fm_time_offset
+from .modulation import Modulator, ModulationType, rampModulations, fm_time_offset
 from .patterns import TransitionType
 from .waveforms import WaveformGenerator, WaveformType
 
@@ -25,6 +25,17 @@ PULSE_PATTERNS = {
 
 _PULSE_DEPTH = {"slow": .35, "flow": .55}
 
+# Session descriptions written by the localized generator before it retained the style metadata.
+_legacyPlayfulDescriptions = {
+    "Automatisch erstellt · Spielerisch",
+    "Auto-generated · Playful",
+    "Génération automatique · Ludique",
+    "Generación automática · Juguetón",
+    "Geração automática · Divertido",
+    "Создано автоматически · Игривый",
+    "自動產生 · 趣味",
+}
+
 @dataclass
 class SegmentWindow:
     index: int
@@ -38,16 +49,36 @@ class SegmentWindow:
         return self.start + self.length
 
 
+@dataclass(frozen=True)
+class FrequencySlew:
+    start: float
+    phase: float
+    frequency: float
+
+    timeConstant = .025
+
+    def phaseShift(self, times):
+        elapsed = np.maximum(0, times - self.start)
+        return self.phase - 2 * np.pi * self.frequency * self.timeConstant * np.expm1(-elapsed / self.timeConstant)
+
+    def remainingFrequency(self, time):
+        return self.frequency * np.exp(-max(0, time - self.start) / self.timeConstant)
+
+
 class SessionRenderer:
-    def __init__(self, session, sample_rate):
+    def __init__(self, session, sample_rate, *, continuous=False):
+        if continuous and len(session.segments) != 1:
+            raise ValueError("Continuous playback requires exactly one segment")
         self.session = session
         self.sample_rate = sample_rate
+        self.continuous = continuous
         self.waveform = WaveformGenerator(sample_rate)
         self.modulator = Modulator(sample_rate)
         # Older generated sessions already record their style in the description.
         generated_style = session.description.split(" | ", 2)[:2] if isinstance(session.description, str) else []
         self.level_ceiling = None
-        if generated_style == ["Auto-generiert", "Stil: teasing"]:
+        if (generated_style == ["Auto-generiert", "Stil: teasing"]
+                or isinstance(session.description, str) and session.description in _legacyPlayfulDescriptions):
             self.level_ceiling = min(
                 (channel.amplitude for segment in session.segments if not segment.is_pause
                  for channel in (segment.channel_a, segment.channel_b) if channel.amplitude > 0),
@@ -91,7 +122,10 @@ class SessionRenderer:
                     last.fade_out = max(last.fade_out, fade)
                     if len(self.windows) == 1:
                         last.fade_in = max(last.fade_in, fade)
+            if continuous:
+                last.fade_out = 0
         self.starts = [window.start for window in self.windows]
+        self.windowsBySegment = {window.index: window for window in self.windows}
         self.sample_count = self.windows[-1].end if self.windows else 0
         self.routing_starts, self.routing_gains, self.routing_smooth = self._build_channel_routing()
 
@@ -151,6 +185,10 @@ class SessionRenderer:
             return 0
         return self.windows[max(0, bisect_right(self.starts, sample) - 1)].index
 
+    def nextSegmentStart(self, sample):
+        index = bisect_right(self.starts, sample)
+        return self.starts[index] if index < len(self.starts) else self.sample_count
+
     @staticmethod
     def _fade(indices, length):
         if length == 1:
@@ -180,7 +218,7 @@ class SessionRenderer:
                 gain = gain * (ratio + (1.0 - ratio) * self._fade(distance, width))
         return gain
 
-    def render(self, start, frames, overrides=None):
+    def render(self, start, frames, overrides=None, frequencySlews=None):
         output = np.zeros((frames, 2), dtype=np.float32)
         peak_budget = np.zeros(frames) if self.level_ceiling is not None else None
         stop = start + frames
@@ -189,7 +227,8 @@ class SessionRenderer:
             window = self.windows[window_index]
             if window.start >= stop:
                 break
-            lo, hi = max(start, window.start), min(stop, window.end)
+            lo = max(start, window.start)
+            hi = stop if self.continuous else min(stop, window.end)
             if hi <= lo:
                 continue
 
@@ -202,8 +241,18 @@ class SessionRenderer:
             allow_rests = self.session.allow_pulse_rests if segment.allow_pulse_rests is None else segment.allow_pulse_rests
             channels = (segment.channel_a, segment.channel_b)
             modulations = (segment.modulation_a, segment.modulation_b)
+            baseModulations = None
+            rampStarts = (0, 0)
+            sweeps = ((0, segment.duration, segment.duration),) * 2
             if overrides and window.index in overrides:
-                channels, modulations = overrides[window.index]
+                controls = overrides[window.index]
+                channels, modulations = controls[:2]
+                if len(controls) > 2:
+                    baseModulations = controls[2]
+                if len(controls) > 3:
+                    rampStarts = controls[3]
+                if len(controls) > 4:
+                    sweeps = controls[4]
             gain = np.ones(hi - lo)
             if window.fade_in:
                 gain *= self._fade(indices, window.fade_in)
@@ -232,7 +281,12 @@ class SessionRenderer:
             if pattern:
                 beat_lengths, *levels = np.asarray(pattern).T
                 ends = np.cumsum(beat_lengths)
-                beat = (times * max(segment.modulation_a.rate, .01)) % ends[-1]
+                rate = segment.pulseRate
+                if rate is None:
+                    rate = modulations[0].rate
+                    if modulations[0].mod_type in rampModulations:
+                        rate = segment.modulation_a.rate
+                beat = (times * max(rate, .01)) % ends[-1]
                 step = np.searchsorted(ends, beat, side="right")
                 start_beat = np.concatenate(([0.0], ends[:-1]))
                 progress = (beat - start_beat[step]) / beat_lengths[step]
@@ -240,7 +294,16 @@ class SessionRenderer:
                 edge_fraction = .30 if smooth else .16
                 edge = np.minimum(np.minimum(progress, 1.0 - progress) / edge_fraction, 1.0)
                 pulse_gain = edge * edge * (3 - 2 * edge)
-            for channel_index, (channel, mod) in enumerate(zip(channels, modulations)):
+            for channel_index, (channel, selected) in enumerate(zip(channels, modulations)):
+                mod = segment.signalModulation(channel_index, selected, baseModulations)
+                original_mod = (segment.modulation_a, segment.modulation_b)[channel_index]
+                original_mod = segment.signalModulation(channel_index, original_mod)
+                live_mod = (mod.mod_type, mod.depth) != (original_mod.mod_type, original_mod.depth)
+                live_mod |= mod.rate != original_mod.rate and (channel_index == 1 or segment.pulseRate is not None)
+                apply_mod = (not pattern or live_mod or segment.pulseRate is not None)
+                apply_mod &= mod.mod_type not in rampModulations and mod.mod_type is not ModulationType.FM
+                pwm = apply_mod and mod.mod_type == ModulationType.PWM
+                amplitude = 1.0 if pwm else channel.amplitude
                 carrier_times = times
                 if mod.mod_type == ModulationType.FM:
                     carrier_times = times + fm_time_offset(times, mod.rate, mod.depth)
@@ -251,11 +314,16 @@ class SessionRenderer:
                     noise = ((noise >> 16) ^ noise) * np.uint32(0x45D9F3B)
                     noise = ((noise >> 16) ^ noise) * np.uint32(0x45D9F3B)
                     noise = (noise >> 16) ^ noise
-                    signal = (noise / 2147483648.0 - 1.0) * channel.amplitude
+                    signal = (noise / 2147483648.0 - 1.0) * amplitude
                 else:
+                    phase = channel.phase_offset
+                    slew = frequencySlews.get((window.index, channel_index)) if frequencySlews else None
+                    if slew is not None:
+                        phase += slew.phaseShift(times)
+                    sweepStart, sweepDuration, _ = sweeps[channel_index]
                     signal = self.waveform.render_at(
-                        channel.waveform, carrier_times, channel.frequency, channel.amplitude,
-                        channel.duty_cycle, segment.duration, channel.phase_offset, channel.end_frequency,
+                        channel.waveform, carrier_times - sweepStart / self.sample_rate, channel.frequency, amplitude,
+                        channel.duty_cycle, sweepDuration, phase, channel.end_frequency,
                     )
                 if pattern:
                     level = levels[channel_index][step]
@@ -270,9 +338,15 @@ class SessionRenderer:
                     if not allow_rests:
                         pattern_gain = .35 + .65 * pattern_gain
                     depth = _PULSE_DEPTH.get(segment.pulse_pattern, 1.0)
-                    signal *= 1.0 - depth * (1.0 - pattern_gain)
-                elif mod.mod_type != ModulationType.FM:
+                if apply_mod:
                     signal = self.modulator.apply_at(signal, times, mod)
+                if selected.mod_type in rampModulations:
+                    rampTimes = (indices - rampStarts[channel_index]) / self.sample_rate
+                    signal = self.modulator.apply_at(signal, rampTimes, selected)
+                if pwm:
+                    signal *= channel.amplitude
+                if pattern:
+                    signal *= 1.0 - depth * (1.0 - pattern_gain)
                 if smooth and channel.amplitude > 0:
                     signal *= self._join_gain(window_index, indices, channel_index, channel.amplitude)
                 output[lo - start:hi - start, channel_index] += signal * gain
